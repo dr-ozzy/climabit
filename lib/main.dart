@@ -18,6 +18,7 @@ import 'telas/chuva.dart';
 import 'telas/cidades.dart';
 import 'telas/previsao.dart';
 import 'telas/radar.dart';
+import 'util/formatos.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -164,8 +165,12 @@ class _InicioState extends State<Inicio> {
                 Flexible(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(repo.cidade.rotulo, overflow: TextOverflow.ellipsis),
-                    Text('Trocar cidade',
-                        style: Theme.of(context).textTheme.labelMedium),
+                    Text(
+                      linhaAtualizacao(
+                          repo.mostrandoGuardado ? repo.guardadoDe : repo.atualizadoEm),
+                      style: Theme.of(context).textTheme.labelMedium,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ]),
                 ),
                 const Icon(Icons.arrow_drop_down),

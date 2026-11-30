@@ -19,6 +19,24 @@ String quando(DateTime t, {DateTime? agora}) {
 
 String hora(DateTime t) => _hora.format(t);
 
+final _diaSemana = DateFormat('EEE, d/MM', 'pt_BR');
+
+/// Linha do cabeçalho: o dia de hoje e de quando são os dados mostrados.
+/// "Seg., 30/11 · atualizado 07:39"; "Seg., 30/11 · dados de ontem";
+/// "Seg., 30/11 · dados de 28/11"; "Seg., 30/11 · atualizando…".
+String linhaAtualizacao(DateTime? dados, {DateTime? agora}) {
+  final a = agora ?? DateTime.now();
+  final d = _diaSemana.format(a);
+  final dia = '${d[0].toUpperCase()}${d.substring(1)}';
+  if (dados == null) return '$dia · atualizando…';
+  final hoje = DateTime(a.year, a.month, a.day);
+  final diaDados = DateTime(dados.year, dados.month, dados.day);
+  final dias = hoje.difference(diaDados).inDays;
+  if (dias <= 0) return '$dia · atualizado ${_hora.format(dados)}';
+  if (dias == 1) return '$dia · dados de ontem';
+  return "$dia · dados de ${DateFormat('d/MM', 'pt_BR').format(dados)}";
+}
+
 const _direcoes = ['N', 'NE', 'L', 'SE', 'S', 'SO', 'O', 'NO'];
 
 /// Graus (0–360) para ponto cardeal em português (L = leste, O = oeste).
