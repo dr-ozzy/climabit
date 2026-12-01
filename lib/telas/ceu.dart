@@ -129,6 +129,7 @@ Paisagem escolherPaisagem({
   required double? sensacao,
   required double? chuvaUltimaHora,
   required String? resumo,
+  required bool litoral,
 }) {
   if (estaNevando(resumo)) return Paisagem.neve;
   // Vulcão só no calor extremo: temperatura ou sensação acima de 39 °C (pedido do usuário;
@@ -139,9 +140,11 @@ Paisagem escolherPaisagem({
   if (calor != null && calor > 39 && semChuva) return Paisagem.vulcao;
   // Entre 35 e 39 °C: cidade no deserto (quente, mas não tanto quanto o vulcão).
   if (calor != null && calor >= 35 && semChuva) return Paisagem.deserto;
-  if ((chuvaUltimaHora ?? 0) >= 5 || estado == EstadoCeu.trovoada) return Paisagem.farol;
-  // Chuva mais fraca: cidade com guarda-chuvas (pedido do usuário em 2026-12-01).
-  if (estado == EstadoCeu.chuva) return Paisagem.cidade;
+  // Mar agitado só em cidade do litoral; longe do mar, chuva forte também mostra a cidade
+  // com guarda-chuvas (pedido do usuário em 2026-12-01).
+  final chuvaForte = (chuvaUltimaHora ?? 0) >= 5 || estado == EstadoCeu.trovoada;
+  if (chuvaForte && litoral) return Paisagem.farol;
+  if (chuvaForte || estado == EstadoCeu.chuva) return Paisagem.cidade;
   if (estado == EstadoCeu.limpo || estado == EstadoCeu.parcial) return Paisagem.campo;
   return Paisagem.morros;
 }

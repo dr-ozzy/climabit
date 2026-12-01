@@ -75,9 +75,14 @@ void main() {
 
   test('cenário do tipo de dia', () {
     Paisagem p({EstadoCeu e = EstadoCeu.parcial, double t = 25, double? s, double chuva = 0,
-            String r = ''}) =>
+            String r = '', bool l = true}) =>
         escolherPaisagem(
-            estado: e, temperatura: t, sensacao: s, chuvaUltimaHora: chuva, resumo: r);
+            estado: e, temperatura: t, sensacao: s, chuvaUltimaHora: chuva, resumo: r,
+            litoral: l);
+    // Longe do mar, chuva forte e trovoada mostram a cidade, não o mar.
+    expect(p(e: EstadoCeu.trovoada, l: false), Paisagem.cidade);
+    expect(p(e: EstadoCeu.chuva, chuva: 8, l: false), Paisagem.cidade);
+    expect(p(e: EstadoCeu.trovoada), Paisagem.farol);
     // Neve só quando está nevando de fato.
     expect(p(t: -5, e: EstadoCeu.limpo), Paisagem.campo);
     expect(p(t: 8), isNot(Paisagem.neve));

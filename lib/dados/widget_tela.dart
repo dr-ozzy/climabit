@@ -146,6 +146,7 @@ DadosWidget? calcularDadosWidget(Repositorio repo, DateTime agora) {
     sensacao: sensacaoAgora,
     chuvaUltimaHora: m.chuva1h,
     resumo: resumoDoPeriodo(hoje, agora),
+    litoral: litoral,
   );
 
   // Chance de chuva: maior das próximas 12 horas; senão, a do dia.

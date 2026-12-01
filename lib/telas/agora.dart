@@ -69,6 +69,7 @@ class TelaAgora extends StatelessWidget {
               sensacao: sensacaoAgora,
               chuvaUltimaHora: m.chuva1h,
               resumo: resumoAgora,
+              litoral: repo.ondas.isNotEmpty || estacaoMare != null,
             ),
             temperatura: m.temperatura,
             sensacao: sensacaoAgora,
