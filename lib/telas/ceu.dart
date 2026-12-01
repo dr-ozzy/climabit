@@ -1247,8 +1247,9 @@ class PintorCeuPixel extends CustomPainter {
         ? const [Color(0xFF2B303D), Color(0xFF3A3140), Color(0xFF2C3A3A), Color(0xFF3B3630)]
         : const [Color(0xFF8E7D72), Color(0xFFA7887A), Color(0xFF7D898C), Color(0xFF9A8F6E)];
     final janela = c(0xFF46566A, 0xFF141821);
-    final janelaBrilho = c(0xFF9FB4C8, 0xFF141821);
-    const acesa = Color(0xFFF2CF6B);
+    final janelaBrilho = c(0xFF7F92A6, 0xFF141821);
+    // Luz das janelas mais fraca, para não brigar com o texto branco (pedido de 2026-12-01).
+    const acesa = Color(0xFFB8914A);
     final calcada = c(0xFF878B92, 0xFF33373F);
     final junta = c(0xFF70747B, 0xFF272A31);
     final molhado = c(0xFFA9B3BF, 0xFF4A5262);
@@ -1283,7 +1284,7 @@ class PintorCeuPixel extends CustomPainter {
       px(x + larg - 1, topo + 1, sombraPredio, 1, linhaChao - topo - 1);
       for (var y = topo + 2; y < linhaChao - 6; y += 4) {
         for (var k = x + 2; k < x + larg - 2; k += 4) {
-          final acende = noite && _sorteio(k * 17 + y, 66) < 0.45;
+          final acende = noite && y < linhaChao - 14 && _sorteio(k * 17 + y, 66) < 0.35;
           px(k, y, acende ? acesa : janela, 2, 2);
           if (!acende) px(k, y, janelaBrilho);
         }
@@ -1293,10 +1294,10 @@ class PintorCeuPixel extends CustomPainter {
       final toldo = toldos[i % toldos.length];
       final ty = linhaChao - 5;
       for (var k = x + 1; k < x + larg - 1; k++) {
-        px(k, ty, (k - x).isEven ? toldo : const Color(0xFFEDE6D8));
+        px(k, ty, (k - x).isEven ? toldo : Color.lerp(toldo, Colors.white, noite ? 0.12 : 0.45)!);
         px(k, ty + 1, Color.lerp(toldo, Colors.black, 0.25)!);
       }
-      px(x + larg ~/ 2 - 1, ty + 2, noite ? acesa.withValues(alpha: 0.8) : janela, 2, 3);
+      px(x + larg ~/ 2 - 1, ty + 2, noite ? acesa.withValues(alpha: 0.35) : janela, 2, 3);
       x += larg;
     }
 
