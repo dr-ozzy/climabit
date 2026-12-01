@@ -21,6 +21,56 @@ const _resumoEnviado = 'resumo_noite_enviado';
 
 final _plugin = FlutterLocalNotificationsPlugin();
 
+/// Número fixo da notificação de alertas (uma só para todos os alertas da cidade).
+const _idAlerta = 7100;
+
+/// Versões antigas criavam uma notificação por alerta; apaga as que sobraram na tela.
+Future<void> _apagarNotificacoesAntigasDeAlerta() async {
+  try {
+    for (final n in await _plugin.getActiveNotifications()) {
+      if (n.channelId == 'alertas_oficiais' && n.id != null && n.id != _idAlerta) {
+        await _plugin.cancel(id: n.id!, tag: n.tag);
+      }
+    }
+  } catch (_) {
+    // Sem acesso à lista (Android antigo): as antigas somem quando o usuário tocar nelas.
+  }
+}
+
+/// Título e texto da notificação de alertas: "Tempestade em Niterói" e
+/// "Perigo · hoje até 23:59". Eventos repetidos aparecem uma vez; o nível é o mais alto.
+(String, String) textoNotificacaoAlerta(List<Alerta> alertas, String cidade, DateTime agora) {
+  final ordem = [...alertas]..sort((a, b) => nivelDoAlerta(b).compareTo(nivelDoAlerta(a)));
+  final eventos = <String>[];
+  for (final a in ordem) {
+    final e = a.descricao.trim().toLowerCase();
+    if (e.isNotEmpty && !eventos.contains(e)) eventos.add(e);
+  }
+  var nomes = eventos.length <= 1
+      ? (eventos.isEmpty ? 'alerta' : eventos.first)
+      : '${eventos.sublist(0, eventos.length - 1).join(', ')} e ${eventos.last}';
+  nomes = nomes[0].toUpperCase() + nomes.substring(1);
+  final nivel = ['Perigo potencial', 'Perigo', 'Grande perigo'][nivelDoAlerta(ordem.first)];
+  final ativos = alertas.where((a) => a.ativo(agora)).toList();
+  final String quandoTexto;
+  if (ativos.isNotEmpty) {
+    final fim = ativos.map((a) => a.fim).reduce((a, b) => b.isAfter(a) ? b : a);
+    quandoTexto = 'até ${diaCurto(fim, agora)} ${hora(fim)}'.replaceFirst('até hoje', 'hoje até');
+  } else {
+    final ini = alertas.map((a) => a.inicio).reduce((a, b) => b.isBefore(a) ? b : a);
+    quandoTexto = 'começa ${diaCurto(ini, agora)} às ${hora(ini)}';
+  }
+  return ('$nomes em $cidade', '$nivel · $quandoTexto');
+}
+
+/// "hoje", "amanhã" ou "3/12".
+String diaCurto(DateTime t, DateTime agora) {
+  final d = DateTime(t.year, t.month, t.day).difference(DateTime(agora.year, agora.month, agora.day)).inDays;
+  if (d == 0) return 'hoje';
+  if (d == 1) return 'amanhã';
+  return '${t.day}/${t.month}';
+}
+
 /// Ponto de entrada da tarefa em segundo plano (roda sem o app aberto).
 @pragma('vm:entry-point')
 void despachante() {
@@ -121,7 +171,6 @@ Future<void> verificarAlertas() async {
   final alertas = (cidade.noCanada ? lerCanada(corpo).alertas : lerAlertasInmet(corpo, cidade.geocode))
       .where((a) => a.fim.isAfter(agora))
       .toList();
-  final orgao = cidade.noCanada ? 'Canadá' : 'INMET';
 
   final sp = await SharedPreferences.getInstance();
   final vistos = sp.getStringList(_vistos)?.toSet() ?? {};
@@ -137,17 +186,22 @@ Future<void> verificarAlertas() async {
       novos.add(a);
     }
   }
-  if (novos.isNotEmpty) await _iniciarPlugin();
-  for (final a in novos) {
-    // Curta e direta (pedido do usuário, 2026-11-22): título com cidade e tipo, uma linha
-    // com o nível e o horário. O alerta completo fica no app (toque na notificação).
-    final quandoTexto = a.ativo(agora)
-        ? 'até ${quando(a.fim)}'
-        : '${quando(a.inicio)} a ${quando(a.fim)}';
+  // Uma notificação só, curta (pedido do usuário em 2026-12-01): "Tempestade em Niterói" /
+  // "Perigo · hoje até 23:59". Junta alertas repetidos e eventos diferentes, mostra o nível
+  // mais alto e some sozinha quando os alertas vencem.
+  final valendo = alertas.where((a) => nivelDoAlerta(a) >= prefs.nivelMinimoAlerta).toList();
+  await _iniciarPlugin();
+  await _apagarNotificacoesAntigasDeAlerta();
+  if (valendo.isEmpty) {
+    await _plugin.cancel(id: _idAlerta);
+  } else if (novos.isNotEmpty) {
+    final (titulo, texto) = textoNotificacaoAlerta(valendo, cidade.nome, agora);
+    final maior = valendo.reduce((a, b) => nivelDoAlerta(b) > nivelDoAlerta(a) ? b : a);
+    await _plugin.cancel(id: _idAlerta);
     await _plugin.show(
-      id: int.tryParse(a.id) ?? a.id.hashCode,
-      title: '⚠️ ${cidade.nome}: ${a.descricao}',
-      body: '${a.severidade} · $quandoTexto · $orgao',
+      id: _idAlerta,
+      title: titulo,
+      body: texto,
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           'alertas_oficiais',
@@ -156,8 +210,12 @@ Future<void> verificarAlertas() async {
           importance: Importance.high,
           priority: Priority.high,
           icon: 'ic_notif_alerta',
-          color: corAlerta(a.cor),
-          styleInformation: BigTextStyleInformation('${a.severidade} · $quandoTexto · $orgao'),
+          color: corAlerta(maior.cor),
+          timeoutAfter: valendo
+              .map((a) => a.fim)
+              .reduce((a, b) => b.isAfter(a) ? b : a)
+              .difference(agora)
+              .inMilliseconds,
         ),
       ),
     );
