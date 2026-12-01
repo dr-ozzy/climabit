@@ -100,8 +100,8 @@ enum Paisagem {
   /// Calor extremo (acima de 39 °C): vulcão e pedras com lava.
   vulcao,
 
-  /// Chuva forte: cidade de pedra com cachoeiras.
-  cachoeiras,
+  /// Chuva forte ou trovoada: mar agitado com farol.
+  farol,
 
   /// Nevando agora: aldeia nas montanhas nevadas.
   neve,
@@ -136,7 +136,7 @@ Paisagem escolherPaisagem({
   if (calor != null && calor > 39 && semChuva) return Paisagem.vulcao;
   // Entre 35 e 39 °C: cidade no deserto (quente, mas não tanto quanto o vulcão).
   if (calor != null && calor >= 35 && semChuva) return Paisagem.deserto;
-  if ((chuvaUltimaHora ?? 0) >= 5 || estado == EstadoCeu.trovoada) return Paisagem.cachoeiras;
+  if ((chuvaUltimaHora ?? 0) >= 5 || estado == EstadoCeu.trovoada) return Paisagem.farol;
   if (estado == EstadoCeu.limpo || estado == EstadoCeu.parcial) return Paisagem.campo;
   return Paisagem.morros;
 }
@@ -649,8 +649,8 @@ class PintorCeuPixel extends CustomPainter {
         _deserto(px, cols, linhas, linhaChao, q);
       case Paisagem.vulcao:
         _vulcao(px, cols, linhas, linhaChao, q);
-      case Paisagem.cachoeiras:
-        _cachoeiras(px, cols, linhas, linhaChao, q);
+      case Paisagem.farol:
+        _farol(px, cols, linhas, linhaChao, q);
       case Paisagem.neve:
         _neve(px, cols, linhas, linhaChao, q);
     }
@@ -1089,79 +1089,209 @@ class PintorCeuPixel extends CustomPainter {
     px(tx, topo, noite ? const Color(0xFF2A1E14) : const Color(0xFF5A3A1E));
   }
 
-  /// Chuva forte: cidade de pedra azul clara com cachoeiras caindo num lago.
-  void _cachoeiras(_Px px, int cols, int linhas, int linhaChao, int q) {
-    final pedra = noite ? const Color(0xFF34506E) : const Color(0xFF8DB4D2);
-    final pedraEsc = noite ? const Color(0xFF253C55) : const Color(0xFF6890B3);
-    final pedraClara = noite ? const Color(0xFF44658A) : const Color(0xFFB4D2E8);
-    final agua1 = noite ? const Color(0xFF9CC4E8) : const Color(0xFFE6F4FF);
-    final agua2 = noite ? const Color(0xFF5E8EBB) : const Color(0xFF9CCBF0);
-    final janela = noite ? const Color(0xFF8FF0E0) : const Color(0xFF3E5F7E);
-    final topoFundo = linhaChao - 30;
-    // Paredão de pedra ao fundo, com fileiras de blocos.
-    px(0, topoFundo, pedraClara, cols);
-    px(0, topoFundo + 1, pedra, cols, linhaChao - topoFundo);
-    for (var y = topoFundo + 4; y < linhaChao; y += 4) {
-      px(0, y, pedraEsc, cols);
-      for (var x = ((y ~/ 4) % 2) * 4; x < cols; x += 8) {
-        px(x, y - 3, pedraEsc, 1, 3);
+  /// Chuva forte ou trovoada: mar agitado, costão de pedra à direita e um farol com a luz
+  /// girando. Desenho próprio, feito por código.
+  void _farol(_Px px, int cols, int linhas, int linhaChao, int q) {
+    final horizonte = linhaChao - 8;
+    final marFundo = noite ? const Color(0xFF12253A) : const Color(0xFF395B78);
+    final marMeio = noite ? const Color(0xFF1C3754) : const Color(0xFF4B7494);
+    final crista = noite ? const Color(0xFF6F8CA8) : const Color(0xFFB9D0E0);
+    final espuma = noite ? const Color(0xFFB8CBDD) : const Color(0xFFF4F8FB);
+    final pedra = noite ? const Color(0xFF282D36) : const Color(0xFF59606C);
+    final pedraEsc = noite ? const Color(0xFF1A1E26) : const Color(0xFF3F4550);
+    final pedraClara = noite ? const Color(0xFF3A414D) : const Color(0xFF7C8492);
+    final branco = noite ? const Color(0xFFC4CAD3) : const Color(0xFFF2F2EE);
+    final brancoSombra = noite ? const Color(0xFF878D98) : const Color(0xFFBFC2C2);
+    final vermelho = noite ? const Color(0xFF8A2A2A) : const Color(0xFFC23B32);
+    final vermelhoSombra = noite ? const Color(0xFF5A1A1A) : const Color(0xFF8A2822);
+    final ferro = noite ? const Color(0xFF15181E) : const Color(0xFF2E323A);
+    const luz = Color(0xFFFFE89A);
+    final capim = noite ? const Color(0xFF1E2A22) : const Color(0xFF3E5A44);
+
+    // Mar, com uma faixa pontilhada mais clara logo abaixo do horizonte.
+    px(0, horizonte, marFundo, cols, linhas - horizonte);
+    for (var y = horizonte; y < horizonte + 3; y++) {
+      for (var x = 0; x < cols; x++) {
+        if (_bayer[y % 4][x % 4] < 6 - (y - horizonte) * 2) px(x, y, marMeio);
       }
     }
-    // Cúpulas, torres finas e janelas em arco.
-    for (var i = 0; i < 5; i++) {
-      final bx = (cols * (0.12 + i * 0.19)).round();
-      final r = 3 + (i % 2) * 2;
-      for (var dy = 0; dy <= r; dy++) {
-        final meia = math.sqrt(r * r - dy * dy).round();
-        px(bx - meia, topoFundo - dy, pedraClara, meia * 2 + 1);
+
+    // Ondas: fileiras de cristas indo para a direita, maiores e mais rápidas perto da frente.
+    var fila = 0;
+    for (var y = horizonte + 3; y < linhas + 3; y += 2 + fila ~/ 2, fila++) {
+      final t = ((y - horizonte) / (linhas - horizonte)).clamp(0.0, 1.0);
+      final comprimento = (9 + t * 16).round();
+      final alta = (1 + t * 3).round();
+      final passo = (5 - t * 3).round().clamp(2, 5);
+      final desloc = q ~/ passo + fila * 7;
+      final corpo = (comprimento * 0.5).round();
+      for (var x = 0; x < cols; x++) {
+        final fase = (x - desloc) % comprimento;
+        if (fase >= corpo) continue;
+        final h = (alta * math.sin(math.pi * fase / corpo)).round();
+        if (h <= 0) continue;
+        px(x, y - h + 1, marMeio, 1, h);
+        px(x, y - h, fase > corpo * 0.35 && fase < corpo * 0.75 && alta > 1 ? espuma : crista);
       }
-      px(bx, topoFundo - r - 3, pedraClara, 1, 3);
-      px(bx - 1, topoFundo + 6, janela, 3, 3);
-      px(bx, topoFundo + 5, janela);
     }
-    // Três quedas d'água no paredão.
-    final quedas = [for (final f in [0.30, 0.55, 0.80]) (cols * f).round()];
-    for (final fx in quedas) {
-      for (var y = topoFundo; y < linhaChao + 2; y++) {
-        for (var k = 0; k < 4; k++) {
-          px(fx + k, y, ((y - q * 2 + k * 3) % 5) < 2 ? agua1 : agua2);
+
+    // De dia: barco de pesca balançando no mar aberto. O farol só aparece à noite.
+    if (!noite) {
+      _barcoPesca(px, (cols * 0.62).round(), horizonte + ((linhas - horizonte) * 0.45).round(),
+          q, marMeio, crista, espuma);
+      return;
+    }
+
+    // Costão de pedra à direita, subindo do mar até um platô.
+    final x0 = (cols * 0.70).round();
+    final plato = horizonte - 3;
+    int topo(int x) {
+      final d = (x - x0) / (cols - x0);
+      final subida = math.min(1.0, d * 2.0);
+      return (linhas - (linhas - plato) * subida + 1.5 * math.sin(x * 0.9)).round();
+    }
+    for (var x = x0; x < cols; x++) {
+      final tp = topo(x);
+      if (tp >= linhas) continue;
+      for (var y = tp; y < linhas; y++) {
+        final b = _bayer[y % 4][x % 4];
+        final borda = x < x0 + (linhas - y) * 0.42 + 2;
+        px(x, y, borda ? pedraEsc : (b < 4 ? pedraEsc : pedra));
+      }
+      px(x, tp, pedraClara);
+      // Tufos de capim escuro no alto do costão.
+      if (tp <= plato + 1 && _sorteio(x, 53) < 0.5) px(x, tp - 1, capim);
+    }
+
+    // Espuma no pé do costão e o borrifo das ondas batendo nas pedras.
+    final ey = horizonte + ((linhas - horizonte) * 0.55).round();
+    for (var y = horizonte + 2; y < linhas; y++) {
+      var ex = x0;
+      while (ex < cols && topo(ex) > y) {
+        ex++;
+      }
+      if ((y + q ~/ 3) % 3 != 0) px(ex - 1, y, espuma);
+      if (y == ey) {
+        final ciclo = q % 26;
+        if (ciclo < 12) {
+          final altura = ciclo < 6 ? ciclo * 2 : (12 - ciclo) * 2;
+          for (var k = 0; k < 9; k++) {
+            final dx = (_sorteio(k, 51) * 6).floor();
+            final dy = (_sorteio(k, 52) * altura).round();
+            px(ex - 1 - dx, y - dy, k.isEven ? espuma : crista);
+          }
         }
       }
     }
-    // Lago.
-    final lago = linhaChao + 2;
-    px(0, lago, noite ? const Color(0xFF1C3854) : const Color(0xFF3F7DB0), cols, linhas - lago);
-    for (var i = 0; i < cols ~/ 6; i++) {
-      final y = lago + 1 + (_sorteio(i, 41) * (linhas - lago - 1)).floor();
-      final x = ((_sorteio(i, 42) * cols).floor() + q ~/ 8) % cols;
-      px(x, y, agua2.withValues(alpha: 0.6), 3);
+
+    // Farol no platô: torre com faixas vermelhas e brancas, galeria, lanterna e teto.
+    final fx = (cols * 0.84).round();
+    final base = topo(fx) + 1;
+    final alto = (plato - 7).clamp(7, 22);
+    for (var i = 0; i < alto; i++) {
+      final y = base - 1 - i;
+      final meia = i < alto * 0.5 ? 2 : (i < alto * 0.85 ? 2 : 1);
+      final faixa = (i ~/ 3).isEven;
+      px(fx - meia, y, faixa ? vermelho : branco, meia * 2);
+      px(fx + meia, y, faixa ? vermelhoSombra : brancoSombra);
     }
-    // Espuma no pé das quedas.
-    for (final fx in quedas) {
-      for (var k = -2; k < 6; k++) {
-        if ((q + k * 3 + fx) % 4 != 0) px(fx + k, lago + (k.isEven ? 0 : 1), agua1);
+    final galeria = base - 1 - alto;
+    px(fx - 2, galeria, ferro, 5);
+    px(fx - 2, galeria - 1, ferro);
+    px(fx + 2, galeria - 1, ferro);
+    // A lanterna pisca forte quando o facho passa de frente.
+    final giro = q % 48;
+    final deFrente = giro >= 20 && giro < 24 || giro >= 44;
+    px(fx - 1, galeria - 2, deFrente ? const Color(0xFFFFFFFF) : luz, 3, 2);
+    px(fx - 2, galeria - 3, ferro, 5);
+    px(fx - 1, galeria - 4, ferro, 3);
+    px(fx, galeria - 5, ferro);
+
+    // Facho de luz girando: vai para a esquerda, some, volta pela direita.
+    final ly = galeria - 2;
+    final alfaMax = noite ? 0.55 : 0.32;
+    void facho(int sentido, double forca) {
+      final comprimento = (cols * 0.36 * forca).round();
+      for (var d = 2; d < comprimento; d++) {
+        // Cone que abre e esmaece com a distância; o miolo é mais forte.
+        final t = d / comprimento;
+        final meia = (d * 0.28).round();
+        final alfa = alfaMax * (1 - t * 0.8);
+        px(fx + sentido * d, ly - meia, luz.withValues(alpha: alfa * 0.5), 1,
+            meia * 2 + 2);
+        final miolo = (meia * 0.4).round();
+        px(fx + sentido * d, ly - miolo, luz.withValues(alpha: alfa * 0.6), 1,
+            miolo * 2 + 2);
       }
     }
-    // Penhascos laterais em primeiro plano, com uma queda cada.
-    for (var x = 0; x < cols; x++) {
-      final esq = x < cols * 0.18;
-      final dir = x > cols * 0.84;
-      if (!esq && !dir) continue;
-      final dist = esq ? x : cols - x;
-      final topo = linhaChao - 22 + (dist * 0.6).round();
-      px(x, topo, pedraClara);
-      px(x, topo + 1, pedraEsc, 1, linhas - topo);
-      for (var y = topo + 4; y < linhas; y += 4) {
-        px(x, y, pedra);
-      }
+    // Brilho em volta da lanterna.
+    px(fx - 2, galeria - 3, luz.withValues(alpha: noite ? 0.30 : 0.15), 5, 4);
+    if (giro < 20) facho(-1, math.sin(math.pi * giro / 20));
+    if (giro >= 24 && giro < 44) facho(1, math.sin(math.pi * (giro - 24) / 20));
+  }
+
+  /// Barco de pesca de 22 pixels de largura, subindo, descendo e inclinando com as ondas.
+  /// [linhaAgua] é a linha da água no meio do casco. Desenho próprio, feito por código.
+  void _barcoPesca(_Px px, int bx, int linhaAgua, int q, Color mar, Color crista,
+      Color espuma) {
+    const largura = 22;
+    final sobe = (1.5 * math.sin(q * 0.35)).round();
+    final inclina = 1.4 * math.sin(q * 0.35 + 1.2);
+    // Cada pixel do barco desce ou sobe conforme a coluna, para o barco inclinar.
+    void p(int dx, int dy, Color cor, [int alt = 1]) {
+      final y = linhaAgua - 3 + sobe + dy + (inclina * (dx - largura / 2) / (largura / 2)).round();
+      px(bx + dx, y, cor, 1, alt);
     }
-    for (final fx in [(cols * 0.18).round() - 4, (cols * 0.84).round() + 1]) {
-      final topo = linhaChao - 20;
-      for (var y = topo; y < linhas; y++) {
-        for (var k = 0; k < 3; k++) {
-          px(fx + k, y, ((y - q * 3 + k * 2) % 5) < 2 ? agua1 : agua2);
-        }
-      }
+
+    const casco = Color(0xFFB8432F);
+    const cascoSombra = Color(0xFF7E2B20);
+    const faixa = Color(0xFFF2EEE4);
+    const madeira = Color(0xFF5A3A26);
+    const cabine = Color(0xFFE9E4D6);
+    const cabineSombra = Color(0xFFB9B3A3);
+    const vidro = Color(0xFF2B3A48);
+    const teto = Color(0xFF2F5E7A);
+    const mastro = Color(0xFF3A2A1E);
+    const corda = Color(0xFF6B5A48);
+    const bandeira = Color(0xFFF2B233);
+
+    // Casco: proa (esquerda) mais alta, fundo estreito.
+    for (var dx = 0; dx < largura; dx++) {
+      final proa = dx < 3 ? 3 - dx : 0;
+      p(dx, -1 - (proa > 0 ? 1 : 0), madeira);
+      if (dx >= 1) p(dx, 0, faixa);
+      if (dx >= 1 && dx <= largura - 2) p(dx, 1, casco);
+      if (dx >= 3 && dx <= largura - 3) p(dx, 2, dx > largura - 7 ? cascoSombra : casco);
+      if (dx >= 5 && dx <= largura - 5) p(dx, 3, cascoSombra);
+    }
+    // Cabine na popa (direita), com janela e teto azul.
+    for (var dx = 13; dx <= 19; dx++) {
+      p(dx, -5, dx == 19 ? cabineSombra : cabine, 4);
+      p(dx, -6, teto);
+    }
+    p(12, -6, teto);
+    p(20, -6, teto);
+    p(15, -4, vidro);
+    p(16, -4, vidro);
+    p(17, -4, vidro);
+    // Mastro com bandeira e cordas até a proa e até a cabine.
+    for (var dy = -13; dy <= -2; dy++) {
+      p(7, dy, mastro);
+    }
+    p(8, -13, bandeira);
+    p(9, -13, bandeira);
+    p(8, -12, bandeira);
+    for (var k = 1; k < 6; k++) {
+      p(7 - k, -13 + k * 2, corda);
+      p(7 + k + 1, -13 + (k * 1.4).round(), corda);
+    }
+
+    // Água passando na frente do fundo do casco, com espuma batendo.
+    for (var dx = -2; dx < largura + 3; dx++) {
+      final h = ((math.sin((dx + q) * 0.7) + 1) * 0.8).round();
+      final y = linhaAgua + 3 - h;
+      px(bx + dx, y, mar, 1, h + 2);
+      px(bx + dx, y, (dx + q ~/ 2) % 4 == 0 ? espuma : crista);
     }
   }
 

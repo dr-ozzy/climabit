@@ -186,7 +186,7 @@ DadosWidget? calcularDadosWidget(Repositorio repo, DateTime agora) {
     chuva: chuvaPerto ?? (chance == null ? '' : 'Chuva $chance %'),
     cidade: repo.cidade.nome,
     hora: hora(agora),
-    // Cenário do tipo de dia (campo, vulcão, cachoeiras, neve) ou morros comuns.
+    // Cenário do tipo de dia (campo, vulcão, farol, neve) ou morros comuns.
     fundo: paisagem == Paisagem.morros
         ? '${estado.name}_${momento}_${litoral ? 'mar' : 'campo'}'
         : 'tema_${paisagem.name}_${noite ? 'noite' : 'dia'}',

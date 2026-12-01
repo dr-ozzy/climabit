@@ -16,7 +16,7 @@ void main() {
       const temas = {
         Paisagem.campo: EstadoCeu.parcial,
         Paisagem.vulcao: EstadoCeu.limpo,
-        Paisagem.cachoeiras: EstadoCeu.chuva,
+        Paisagem.farol: EstadoCeu.chuva,
         Paisagem.neve: EstadoCeu.nublado,
       };
       for (final MapEntry(key: paisagem, value: estado) in temas.entries) {

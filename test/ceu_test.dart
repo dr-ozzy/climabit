@@ -91,8 +91,8 @@ void main() {
     expect(p(t: 37, e: EstadoCeu.chuva, chuva: 1), Paisagem.morros);
     expect(p(t: 36, s: 41), Paisagem.vulcao);
     expect(p(t: 40, s: 38), Paisagem.vulcao);
-    expect(p(e: EstadoCeu.chuva, chuva: 12), Paisagem.cachoeiras);
-    expect(p(e: EstadoCeu.trovoada, chuva: 1), Paisagem.cachoeiras);
+    expect(p(e: EstadoCeu.chuva, chuva: 12), Paisagem.farol);
+    expect(p(e: EstadoCeu.trovoada, chuva: 1), Paisagem.farol);
     expect(p(e: EstadoCeu.chuva, chuva: 1), Paisagem.morros);
     expect(p(e: EstadoCeu.limpo), Paisagem.campo);
     expect(p(e: EstadoCeu.nublado), Paisagem.morros);
