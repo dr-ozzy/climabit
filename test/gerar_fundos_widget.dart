@@ -17,6 +17,7 @@ void main() {
         Paisagem.campo: EstadoCeu.parcial,
         Paisagem.vulcao: EstadoCeu.limpo,
         Paisagem.farol: EstadoCeu.chuva,
+        Paisagem.cidade: EstadoCeu.chuva,
         Paisagem.neve: EstadoCeu.nublado,
       };
       for (final MapEntry(key: paisagem, value: estado) in temas.entries) {

@@ -100,8 +100,11 @@ enum Paisagem {
   /// Calor extremo (acima de 39 °C): vulcão e pedras com lava.
   vulcao,
 
-  /// Chuva forte ou trovoada: mar agitado com farol.
+  /// Chuva forte ou trovoada: mar agitado (barco de pesca de dia, farol à noite).
   farol,
+
+  /// Chuva fraca ou moderada: rua da cidade com pessoas de guarda-chuva aberto.
+  cidade,
 
   /// Nevando agora: aldeia nas montanhas nevadas.
   neve,
@@ -137,6 +140,8 @@ Paisagem escolherPaisagem({
   // Entre 35 e 39 °C: cidade no deserto (quente, mas não tanto quanto o vulcão).
   if (calor != null && calor >= 35 && semChuva) return Paisagem.deserto;
   if ((chuvaUltimaHora ?? 0) >= 5 || estado == EstadoCeu.trovoada) return Paisagem.farol;
+  // Chuva mais fraca: cidade com guarda-chuvas (pedido do usuário em 2026-12-01).
+  if (estado == EstadoCeu.chuva) return Paisagem.cidade;
   if (estado == EstadoCeu.limpo || estado == EstadoCeu.parcial) return Paisagem.campo;
   return Paisagem.morros;
 }
@@ -651,6 +656,8 @@ class PintorCeuPixel extends CustomPainter {
         _vulcao(px, cols, linhas, linhaChao, q);
       case Paisagem.farol:
         _farol(px, cols, linhas, linhaChao, q);
+      case Paisagem.cidade:
+        _cidade(px, cols, linhas, linhaChao, q);
       case Paisagem.neve:
         _neve(px, cols, linhas, linhaChao, q);
     }
@@ -1228,6 +1235,158 @@ class PintorCeuPixel extends CustomPainter {
     px(fx - 2, galeria - 3, luz.withValues(alpha: noite ? 0.30 : 0.15), 5, 4);
     if (giro < 20) facho(-1, math.sin(math.pi * giro / 20));
     if (giro >= 24 && giro < 44) facho(1, math.sin(math.pi * (giro - 24) / 20));
+  }
+
+  /// Rua da cidade na chuva: prédios ao fundo, calçada molhada com poças e pessoas
+  /// andando de guarda-chuva aberto. Desenho próprio, feito por código.
+  void _cidade(_Px px, int cols, int linhas, int linhaChao, int q) {
+    Color c(int dia, int noit) => Color(noite ? noit : dia);
+    final longe = c(0xFF6F7B8D, 0xFF1C2333);
+    final longeJanela = c(0xFF5B6678, 0xFF151A26);
+    final cores = noite
+        ? const [Color(0xFF2B303D), Color(0xFF3A3140), Color(0xFF2C3A3A), Color(0xFF3B3630)]
+        : const [Color(0xFF8E7D72), Color(0xFFA7887A), Color(0xFF7D898C), Color(0xFF9A8F6E)];
+    final janela = c(0xFF46566A, 0xFF141821);
+    final janelaBrilho = c(0xFF9FB4C8, 0xFF141821);
+    const acesa = Color(0xFFF2CF6B);
+    final calcada = c(0xFF878B92, 0xFF33373F);
+    final junta = c(0xFF70747B, 0xFF272A31);
+    final molhado = c(0xFFA9B3BF, 0xFF4A5262);
+    final poca = c(0xFF5E6F84, 0xFF1A2232);
+    final pocaClara = c(0xFFB9CADB, 0xFF5D6E86);
+    final poste = c(0xFF2E3238, 0xFF15171B);
+    final sombraPredio = c(0x33000000, 0x44000000);
+
+    // Prédios distantes, com janelinhas (algumas acesas à noite).
+    var x = 0;
+    for (var i = 0; x < cols; i++) {
+      final larg = 5 + (_sorteio(i, 61) * 6).floor();
+      final topo = linhaChao - (linhas * 0.30 + _sorteio(i, 62) * linhas * 0.28).round();
+      px(x, topo, longe, larg, linhaChao - topo);
+      for (var y = topo + 2; y < linhaChao - 2; y += 3) {
+        for (var k = x + 1; k < x + larg - 1; k += 2) {
+          final acende = noite && _sorteio(k * 31 + y, 63) < 0.3;
+          px(k, y, acende ? acesa.withValues(alpha: 0.7) : longeJanela);
+        }
+      }
+      x += larg;
+    }
+
+    // Prédios da frente, com janelas, toldo listrado e porta no térreo.
+    x = -3;
+    for (var i = 0; x < cols; i++) {
+      final larg = 13 + (_sorteio(i, 64) * 7).floor();
+      final topo = linhaChao - (linhas * 0.34 + _sorteio(i, 65) * linhas * 0.18).round();
+      final cor = cores[i % cores.length];
+      px(x, topo, cor, larg, linhaChao - topo);
+      px(x, topo, Color.lerp(cor, Colors.white, 0.18)!, larg);
+      px(x + larg - 1, topo + 1, sombraPredio, 1, linhaChao - topo - 1);
+      for (var y = topo + 2; y < linhaChao - 6; y += 4) {
+        for (var k = x + 2; k < x + larg - 2; k += 4) {
+          final acende = noite && _sorteio(k * 17 + y, 66) < 0.45;
+          px(k, y, acende ? acesa : janela, 2, 2);
+          if (!acende) px(k, y, janelaBrilho);
+        }
+      }
+      // Térreo: toldo de loja listrado e uma porta.
+      const toldos = [Color(0xFFC0463A), Color(0xFF3E7A5A), Color(0xFF3D5E9A)];
+      final toldo = toldos[i % toldos.length];
+      final ty = linhaChao - 5;
+      for (var k = x + 1; k < x + larg - 1; k++) {
+        px(k, ty, (k - x).isEven ? toldo : const Color(0xFFEDE6D8));
+        px(k, ty + 1, Color.lerp(toldo, Colors.black, 0.25)!);
+      }
+      px(x + larg ~/ 2 - 1, ty + 2, noite ? acesa.withValues(alpha: 0.8) : janela, 2, 3);
+      x += larg;
+    }
+
+    // Calçada molhada, com juntas e brilho da água.
+    px(0, linhaChao, calcada, cols, linhas - linhaChao);
+    px(0, linhaChao, junta, cols);
+    for (var y = linhaChao + 1; y < linhas; y++) {
+      for (var k = 0; k < cols; k++) {
+        if ((k + (y - linhaChao) * 2) % 7 == 0) px(k, y, junta);
+        if (_sorteio(k * 13 + y, 67) < 0.06) px(k, y, molhado);
+      }
+    }
+
+    // Poças com anéis das gotas caindo.
+    for (var i = 0; i < 3; i++) {
+      final cx = ((0.18 + i * 0.31 + _sorteio(i, 68) * 0.08) * cols).round();
+      final cy = linhaChao + 2 + (i % 2) * 2;
+      if (cy >= linhas) continue;
+      px(cx - 4, cy, poca, 9);
+      px(cx - 3, cy + 1, poca, 7);
+      final anel = (q + i * 5) % 12;
+      if (anel < 6) {
+        final r = anel ~/ 2 + 1;
+        px(cx - r, cy, pocaClara);
+        px(cx + r, cy, pocaClara);
+      }
+    }
+
+    // Postes de luz.
+    for (var lx = (cols * 0.12).round(); lx < cols; lx += 34) {
+      final alto = (linhas * 0.32).round().clamp(8, 16);
+      px(lx, linhaChao - alto, poste, 1, alto + 1);
+      px(lx - 1, linhaChao - alto, poste, 3);
+      px(lx - 1, linhaChao - alto + 1, noite ? acesa : const Color(0xFFD9D4C0), 3);
+      if (noite) {
+        px(lx - 3, linhaChao - alto + 2, acesa.withValues(alpha: 0.18), 7, 3);
+        px(lx - 2, linhaChao + 1, acesa.withValues(alpha: 0.22), 5, 2);
+      }
+    }
+
+    // Pessoas de guarda-chuva, indo e voltando pela calçada.
+    const guardaChuvas = [
+      Color(0xFFD9443A), Color(0xFFF2B233), Color(0xFF3F74C9), Color(0xFF4FA36A),
+      Color(0xFF8E5BBF), Color(0xFF2C2C34),
+    ];
+    const casacos = [
+      Color(0xFF6B4A3A), Color(0xFF34506E), Color(0xFF7A7A6A), Color(0xFF8A3E3E),
+      Color(0xFF3E5E4A),
+    ];
+    const pele = [Color(0xFFE8B98F), Color(0xFFB07A52), Color(0xFF7A4E32)];
+    const calca = Color(0xFF2A2C34);
+    Color tom(Color cor) => noite ? Color.lerp(cor, Colors.black, 0.45)! : cor;
+    final pessoas = math.max(3, cols ~/ 20);
+    for (var i = 0; i < pessoas; i++) {
+      final sentido = i.isEven ? 1 : -1;
+      final passo = 3 + i % 3;
+      final volta = cols + 14;
+      final inicio = (_sorteio(i, 69) * volta).floor();
+      final x0 = ((inicio + sentido * (q ~/ passo)) % volta + volta) % volta - 7;
+      final pe = math.min(linhas - 1, linhaChao + 2 + (i % 2) * 2);
+      final andando = (q ~/ passo).isEven;
+      final gc = tom(guardaChuvas[i % guardaChuvas.length]);
+      final corPele = tom(pele[i % pele.length]);
+      // Reflexo na calçada molhada.
+      px(x0 - 1, pe + 1, gc.withValues(alpha: 0.35), 3);
+      // Pernas: abertas e juntas, alternando.
+      if (andando) {
+        px(x0 - 1, pe, tom(calca));
+        px(x0 + 1, pe, tom(calca));
+      } else {
+        px(x0, pe, tom(calca));
+      }
+      px(x0 - 1, pe - 1, tom(calca), 3);
+      // Casaco e cabeça.
+      px(x0 - 1, pe - 4, tom(casacos[i % casacos.length]), 3, 3);
+      px(x0, pe - 5, corPele);
+      // Mão e cabo do guarda-chuva na frente do corpo.
+      px(x0 + sentido, pe - 3, corPele);
+      px(x0 + sentido, pe - 6, const Color(0xFF2A2420), 1, 3);
+      // Guarda-chuva aberto: cúpula com borda recortada.
+      final gx = x0 + sentido;
+      final borda = Color.lerp(gc, Colors.black, 0.3)!;
+      for (var k = -3; k <= 3; k++) {
+        px(gx + k, pe - 7, k.isEven ? borda : gc);
+      }
+      px(gx - 3, pe - 8, gc, 7);
+      px(gx - 2, pe - 9, gc, 5);
+      px(gx - 1, pe - 9, Color.lerp(gc, Colors.white, 0.3)!, 2);
+      px(gx, pe - 10, borda);
+    }
   }
 
   /// Barco de pesca de 22 pixels de largura, subindo, descendo e inclinando com as ondas.

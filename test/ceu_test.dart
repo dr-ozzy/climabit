@@ -88,12 +88,12 @@ void main() {
     expect(p(t: 35.3, s: 36, e: EstadoCeu.limpo), Paisagem.deserto);
     expect(p(t: 33, s: 34, e: EstadoCeu.limpo), Paisagem.campo);
     expect(p(t: 39, s: 39), Paisagem.deserto);
-    expect(p(t: 37, e: EstadoCeu.chuva, chuva: 1), Paisagem.morros);
+    expect(p(t: 37, e: EstadoCeu.chuva, chuva: 1), Paisagem.cidade);
     expect(p(t: 36, s: 41), Paisagem.vulcao);
     expect(p(t: 40, s: 38), Paisagem.vulcao);
     expect(p(e: EstadoCeu.chuva, chuva: 12), Paisagem.farol);
     expect(p(e: EstadoCeu.trovoada, chuva: 1), Paisagem.farol);
-    expect(p(e: EstadoCeu.chuva, chuva: 1), Paisagem.morros);
+    expect(p(e: EstadoCeu.chuva, chuva: 1), Paisagem.cidade);
     expect(p(e: EstadoCeu.limpo), Paisagem.campo);
     expect(p(e: EstadoCeu.nublado), Paisagem.morros);
   });
