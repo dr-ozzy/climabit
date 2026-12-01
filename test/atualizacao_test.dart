@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tempo_oficial/dados/atualizacao.dart';
 
@@ -38,5 +40,12 @@ void main() {
       ],
     };
     expect(lerRelease(deFora, '1.18.0'), isNull, reason: 'APK de outro site');
+  });
+
+  test('versaoApp é igual à versão do pubspec.yaml', () {
+    // Sem isso, o APK se apresenta com o número antigo e o aviso de atualização falha.
+    final linha = File('pubspec.yaml').readAsLinesSync().firstWhere((l) => l.startsWith('version:'));
+    final doPubspec = linha.split(':')[1].trim().split('+').first;
+    expect(versaoApp, doPubspec);
   });
 }
