@@ -77,6 +77,31 @@ Color? _desenhoFrente(int x, int y) {
   return null;
 }
 
+/// Versão monocromática (ícones temáticos e barra de notificações do Android, que mostra
+/// este desenho bem pequeno). Desenho próprio, mais cheio que o colorido: sem raios nem
+/// contorno, com um vão entre a nuvem e o sol para os dois não virarem um borrão.
+bool _mono(int x, int y) {
+  const desenho = [
+    '.........######.',
+    '........########',
+    '........########',
+    '...........#####',
+    '......####..####',
+    '.....######..###',
+    '....########....',
+    '.##############.',
+    '################',
+    '################',
+    '################',
+    '################',
+    '################',
+    '.##############.',
+  ];
+  final cx = x - 5, cy = y - 6;
+  if (cy < 0 || cy >= desenho.length || cx < 0 || cx >= desenho[0].length) return false;
+  return desenho[cy][cx] == '#';
+}
+
 class _Pintor extends CustomPainter {
   _Pintor(this.camada, {this.recorte = 0, this.forma = 0});
 
@@ -111,7 +136,7 @@ class _Pintor extends CustomPainter {
           case 1:
             cor = _frente(x, y);
           case 2:
-            cor = _frente(x, y) == null ? null : const Color(0xFFFFFFFF);
+            cor = _mono(x, y) ? const Color(0xFFFFFFFF) : null;
           default:
             cor = _frente(x, y) ?? _fundo(x, y);
         }
@@ -150,5 +175,6 @@ void main() {
     }
     // Visão grande para conferir o desenho.
     await gerar('amostra.png', 432, _Pintor(3, recorte: 0));
+    await gerar('amostra_mono.png', 432, _Pintor(2));
   });
 }
