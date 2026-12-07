@@ -476,8 +476,14 @@ Color corAlerta(String cor) {
   return const Color(0xFFF9A825);
 }
 
-/// Linha única do aviso de chuva: "Garoa fraca das 13:55 às 14:10 (15 min)." ou
-/// "Chuva fraca agora. Deve parar até 14:10." Diz "mais forte" só se passar de fraca.
+/// Intensidade pela chuva em 15 minutos: 0 = fraca, 1 = moderada, 2 = forte.
+int _nivelChuva(double mm15) => mm15 * 4 < 2.5 ? 0 : (mm15 * 4 < 10 ? 1 : 2);
+
+/// Linha única do aviso de chuva. Exemplos:
+/// "Chuva moderada agora, até umas 07:15."
+/// "Chuva fraca das 13:55 às 14:10."
+/// "Chuva fraca a partir das 13:55, por mais de 2 horas. Aumenta para forte às 14:30."
+/// O "Aumenta para…" só aparece quando a chuva fica mais intensa do que no começo.
 String linhaChuva(AvisoChuva aviso, List<Faixa15> faixas) {
   final depois = faixas.where((f) => !f.inicio.isBefore(aviso.inicio)).toList();
   Faixa15? pico;
@@ -492,14 +498,16 @@ String linhaChuva(AvisoChuva aviso, List<Faixa15> faixas) {
   }
   final desc = _maiuscula(aviso.descricao);
   var t = aviso.agora
-      ? (para == null ? '$desc agora, por mais de 2 h.' : '$desc agora. Deve parar até ${hora(para)}.')
+      ? (para == null ? '$desc agora, por mais de 2 horas.' : '$desc agora, até umas ${hora(para)}.')
       : (para == null
-          ? '$desc a partir das ${hora(aviso.inicio)}, por mais de 2 h.'
-          : '$desc das ${hora(aviso.inicio)} às ${hora(para)} '
-              '(${para.difference(aviso.inicio).inMinutes} min).');
-  final porHora = (pico?.milimetros ?? 0) * 4;
-  if (porHora >= 2.5 && pico != null) {
-    t += ' Mais forte às ${hora(pico.inicio)} (${porHora < 10 ? 'moderada' : 'forte'}).';
+          ? '$desc a partir das ${hora(aviso.inicio)}, por mais de 2 horas.'
+          : '$desc das ${hora(aviso.inicio)} às ${hora(para)}.');
+  if (pico != null && depois.isNotEmpty) {
+    final inicial = _nivelChuva(depois.first.milimetros ?? 0);
+    final maximo = _nivelChuva(pico.milimetros ?? 0);
+    if (maximo > inicial) {
+      t += ' Aumenta para ${maximo == 2 ? 'forte' : 'moderada'} às ${hora(pico.inicio)}.';
+    }
   }
   return t;
 }
