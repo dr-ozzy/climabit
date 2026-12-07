@@ -157,7 +157,8 @@ DadosWidget? calcularDadosWidget(Repositorio repo, DateTime agora) {
 
   // Widget que muda sozinho: com chuva prevista nas próximas 2 horas (de 15 em 15 min), o
   // texto da chuva diz quando ela começa; sem chuva perto, mostra a chance das próximas horas.
-  final chuvaPerto = textoChuvaPerto(repo.faixas15, agora);
+  final chuvaPerto = textoChuvaPerto(repo.faixas15, agora,
+      chovendo: estado == EstadoCeu.chuva || estado == EstadoCeu.trovoada);
 
   // Alerta: sirene acionada ou aviso grave = vermelho; aviso de potencial perigo = amarelo.
   final alertas = repo.alertas.where((a) => a.ativo(agora)).toList()
@@ -233,9 +234,12 @@ DadosWidget? calcularDadosWidget(Repositorio repo, DateTime agora) {
 
 /// "Chovendo agora" ou "Chuva às 18:15" (garoa, neve, trovoada) quando a previsão de 15 em
 /// 15 minutos tem chuva nas próximas 2 horas; nulo se não houver.
-String? textoChuvaPerto(List<Faixa15> faixas, DateTime agora) {
+/// A previsão é de modelo: "agora" só quando o céu observado ([chovendo]) confirma a chuva;
+/// sem confirmação, "Chuva em breve" (o modelo erra a hora exata, e o app mostra o céu real).
+String? textoChuvaPerto(List<Faixa15> faixas, DateTime agora, {bool chovendo = true}) {
   final a = avisoDeChuva(faixas, agora);
   if (a == null) return null;
+  if (a.agora && !chovendo) return a.descricao.startsWith('neve') ? 'Neve em breve' : 'Chuva em breve';
   final tipo = a.descricao.startsWith('garoa')
       ? 'Garoa'
       : a.descricao.startsWith('neve')

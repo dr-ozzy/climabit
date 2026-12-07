@@ -49,6 +49,8 @@ void main() {
     expect(textoChuvaPerto(faixas, agora), 'Chuva às 10:30');
     final ja = [Faixa15(inicio: agora, milimetros: 0.4, codigo: 95)];
     expect(textoChuvaPerto(ja, agora), 'Trovoada agora');
+    // Modelo diz que já chove, mas o céu observado não mostra chuva.
+    expect(textoChuvaPerto(ja, agora, chovendo: false), 'Chuva em breve');
   });
 
   test('texto do resumo de amanhã', () {
