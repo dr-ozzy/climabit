@@ -310,7 +310,9 @@ void main() {
 class _HttpLento extends HttpCache {
   @override
   Future<RespostaFonte> obter(Uri uri,
-      {Encoding codificacao = utf8, Duration limite = const Duration(seconds: 20)}) async {
+      {Encoding codificacao = utf8,
+      Duration limite = const Duration(seconds: 20),
+      bool somenteGuardado = false}) async {
     await Future<void>.delayed(const Duration(milliseconds: 30));
     throw FonteIndisponivel('teste');
   }

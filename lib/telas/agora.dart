@@ -127,6 +127,15 @@ class TelaAgora extends StatelessWidget {
             boletimObtidoEm: repo.boletimObtidoEm,
             aoVerTodos: abrirAlertas,
           ),
+        if (repo.conferindoAlertas && alertasAtivos.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              'Conferindo alertas…',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
         if (repo.mostrandoGuardado && repo.guardadoDe != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),

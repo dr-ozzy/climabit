@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -19,6 +20,38 @@ class EstadoFonte {
   final String? erro;
 
   bool get falhou => erro != null;
+}
+
+/// Uma consulta completa. Quando a cidade muda, a consulta antiga perde a validade e as
+/// respostas atrasadas dela são ignoradas.
+class _Rodada {
+  const _Rodada(this.numero, {required this.guardado});
+
+  final int numero;
+
+  /// Só as cópias guardadas no aparelho, sem internet (abertura rápida).
+  final bool guardado;
+}
+
+/// O que cada fonte respondeu para a cidade atual, já lido. Fica guardado entre uma
+/// atualização e outra: o valor antigo continua na tela até o novo chegar.
+class _Partes {
+  Medicao? estacao;
+  Medicao? unifei;
+  List<VentoAeroporto> aeroportos = [];
+  List<DiaPrevisao> diasInmet = [];
+  List<DiaPrevisao> diasCptec = [];
+  List<DiaPrevisao> diasCanada = [];
+  List<HoraChuva> horas = [];
+  List<Pluviometro> cemaden = [];
+  List<Pluviometro> alertaRio = [];
+  EstimativaOpenMeteo? estimativa;
+
+  /// Quem já respondeu (ou falhou). A estimativa só entra no lugar do dado oficial depois
+  /// disso, para a tela não mostrar um valor e trocar por outro logo em seguida.
+  bool estacaoConferida = false;
+  bool aeroportosConferidos = false;
+  bool previsaoConferida = false;
 }
 
 /// Junta os dados de todas as fontes oficiais e escolhe o mais recente de cada tipo.
@@ -45,33 +78,39 @@ class Repositorio extends ChangeNotifier {
   /// Hora em que os dados guardados foram obtidos (o mais recente deles).
   DateTime? guardadoDe;
 
-  bool _modoGuardado = false;
+  /// Os alertas da cidade atual já foram conferidos na internet (com ou sem sucesso).
+  bool alertasConferidos = false;
 
-  void _concluir() {
-    if (_modoGuardado) {
-      mostrandoGuardado = guardadoDe != null && (medicao != null || previsao.isNotEmpty);
-    } else {
-      mostrandoGuardado = false;
-      atualizadoEm = DateTime.now();
-    }
-    carregando = false;
-    notifyListeners();
+  /// Ainda não se sabe se há alerta: a tela diz "Conferindo alertas…".
+  bool get conferindoAlertas => carregando && !alertasConferidos;
+
+  /// Quanto esperar pelo dado oficial antes de mostrar a estimativa no lugar dele.
+  static const _esperaOficial = Duration(seconds: 4);
+
+  /// Quanto a consulta dos alertas (a mais pesada) espera pelas consultas essenciais.
+  static const _esperaAlertas = Duration(seconds: 3);
+
+  int _numeroRodada = 0;
+  Timer? _relogio;
+  _Partes _partes = _Partes();
+
+  bool _vale(_Rodada r) => r.numero == _numeroRodada;
+
+  @override
+  void dispose() {
+    _numeroRodada++;
+    _relogio?.cancel();
+    super.dispose();
   }
 
   /// Abertura rápida: monta a tela com as respostas guardadas no aparelho, sem internet.
   /// Depois disso o app chama [atualizar] para buscar os dados novos.
   Future<void> carregarGuardado() async {
     if (carregando) return;
-    _http.somenteGuardado = true;
-    _modoGuardado = true;
     guardadoDe = null;
-    try {
-      await atualizar();
-    } finally {
-      _http.somenteGuardado = false;
-      _modoGuardado = false;
-    }
+    await _rodar(guardado: true);
   }
+
   DateTime? atualizadoEm;
 
   Medicao? medicao;
@@ -125,11 +164,12 @@ class Repositorio extends ChangeNotifier {
   /// Nome da fonte → situação (INMET estação, INMET previsão, CPTEC...).
   final Map<String, EstadoFonte> fontes = {};
 
+  /// Começa a cidade nova na hora: a consulta da cidade anterior é interrompida.
   Future<void> trocarCidade(Cidade nova) async {
+    if (carregando) _http.interromper();
     _cidade = nova;
     _limpar();
-    notifyListeners();
-    await atualizar();
+    await _rodar(guardado: false);
   }
 
   void _limpar() {
@@ -152,270 +192,340 @@ class Repositorio extends ChangeNotifier {
     horasPassadas = [];
     faixas15 = [];
     previsaoExtra = [];
+    horasOficiais = false;
+    mostrandoGuardado = false;
+    guardadoDe = null;
+    alertasConferidos = false;
+    _partes = _Partes();
     fontes.clear();
   }
 
   Future<void> atualizar() async {
     if (carregando) return;
-    carregando = true;
-    notifyListeners();
-    if (_cidade.noCanada) {
-      await _atualizarCanada();
-      return;
-    }
-    horasOficiais = false;
-    if (_cidade.idCptec == null) await _descobrirIdCptec();
-    final c = _cidade;
-
-    final resultados = await Future.wait([
-      _consultar('INMET estação',
-          Uri.parse('https://apiprevmet3.inmet.gov.br/estacao/proxima/${c.geocode}')),
-      _consultar('INMET previsão',
-          Uri.parse('https://apiprevmet3.inmet.gov.br/previsao/${c.geocode}')),
-      _consultar('INMET alertas',
-          Uri.parse('https://apiprevmet3.inmet.gov.br/avisos/ativos')),
-      if (c.idCptec != null)
-        _consultar(
-            'CPTEC/INPE previsão',
-            Uri.parse(
-                'https://servicos.cptec.inpe.br/XML/cidade/7dias/${c.idCptec}/previsao.xml'),
-            codificacao: latin1)
-      else
-        Future.value(null),
-      _consultar('Cemaden',
-          Uri.parse(
-              'https://resources.cemaden.gov.br/graficos/interativo/getJson2.php?uf=${c.uf}')),
-      if (c.ehRioDeJaneiro)
-        _consultar('Alerta Rio',
-            Uri.parse('http://websirene.rio.rj.gov.br/xml/chuvas.xml'))
-      else
-        Future.value(null),
-      _consultarOndas(c),
-      if (c.ehNiteroi)
-        _consultar('Defesa Civil de Niterói (boletim)',
-            Uri.parse('https://www.defesacivildeniteroi.com.br/monitoramento/'))
-      else
-        Future.value(null),
-      if (c.ehNiteroi)
-        _consultar('Defesa Civil de Niterói (sirenes)',
-            Uri.parse('https://svidaniteroi.com.br/mapa_iframe/'))
-      else
-        Future.value(null),
-      if (c.latitude != null && c.longitude != null)
-        _consultarAeroportos(c.latitude!, c.longitude!)
-      else
-        Future.value(null),
-      if (c.ehItajuba)
-        _consultar(
-            'UNIFEI (estação)',
-            Uri.parse(
-                'https://meteorologia.unifei.edu.br/homepage/blocks/current/updater.php?interval=20'))
-      else
-        Future.value(null),
-      if (c.latitude != null && c.longitude != null)
-        _consultar('Open-Meteo (por hora)', _enderecoChuvaHoraria(c.latitude!, c.longitude!))
-      else
-        Future.value(null),
-    ]);
-    if (c != _cidade) {
-      // A cidade mudou durante a consulta: descarta e consulta a cidade nova.
-      carregando = false;
-      atualizar();
-      return;
-    }
-    ondas = resultados[6] == null
-        ? []
-        : (_ler('CPTEC/INPE ondas', resultados[6], lerOndasCptec) ?? []);
-    boletimNiteroi =
-        _ler('Defesa Civil de Niterói (boletim)', resultados[7], lerBoletimNiteroi);
-    boletimObtidoEm = resultados[7]?.obtidoEm;
-    sirenes =
-        _ler('Defesa Civil de Niterói (sirenes)', resultados[8], lerSirenesNiteroi) ?? [];
-
-    final estacao = resultados[0];
-    final prevInmet = resultados[1];
-    final avisos = resultados[2];
-    final prevCptec = resultados[3];
-    final cemaden = resultados[4];
-    final alertaRio = resultados[5];
-
-    medicao = _ler('INMET estação', estacao, (s) => lerEstacaoInmet(s)) ?? medicao;
-    // O INMET mede a distância a partir de um ponto próprio; recalcula a partir da sede.
-    // Estação escolhida pelo usuário (Detalhes de agora › Trocar estação), se tiver medição
-    // recente; senão, fica a automática.
-    final escolhida = c.noCanada ? null : await estacaoEscolhida(c.geocode);
-    if (escolhida != null && !_modoGuardado && escolhida.$1 != medicao?.codigo) {
-      final m = await medirEscolhida(escolhida, _http);
-      if (m != null && medicaoOficialValida(m, DateTime.now())) medicao = m;
-    }
-    if (medicao != null && c.latitude != null && c.longitude != null) {
-      medicao = comDistanciaDe(medicao!, c.latitude!, c.longitude!);
-    }
-    medicaoReserva = null;
-    final local = escolherEstacaoLocal(
-      _ler('UNIFEI (estação)', resultados[10], lerEstacaoUnifei),
-      medicao,
-      c,
-      DateTime.now(),
-    );
-    if (local != null) {
-      medicaoReserva = medicao;
-      medicao = local;
-    }
-    final aeroportos = _ler('Aeroportos (vento)', resultados[9], lerVentoAeroportos) ?? [];
-    ventoAeroporto = escolherVentoAeroporto(aeroportos, medicao, c, DateTime.now());
-    ceuAeroporto = escolherCeuAeroporto(aeroportos, c, DateTime.now());
-
-    // Sem estação do INMET perto e recente: usa a medição oficial do aeroporto (Aeronáutica,
-    // DECEA) a até 30 km, antes de cair na estimativa por modelo.
-    final aero = ventoAeroporto;
-    if (!medicaoOficialValida(medicao, DateTime.now()) &&
-        aero != null &&
-        aero.temperatura != null &&
-        c.latitude != null &&
-        aero.distanciaKm(c.latitude!, c.longitude!) <= 30) {
-      medicaoReserva = medicao;
-      medicao = Medicao(
-        fonte: 'Aeroporto',
-        estacao: 'Aeronáutica (DECEA) no aeroporto ${aero.nome}, ${aero.codigo}',
-        codigo: aero.codigo,
-        hora: aero.hora,
-        distanciaKm: aero.distanciaKm(c.latitude!, c.longitude!),
-        temperatura: aero.temperatura,
-        umidade: aero.umidade,
-        ventoKmh: aero.ventoKmh,
-        rajadaKmh: aero.rajadaKmh,
-        ventoDirecao: aero.direcao,
-        orvalho: aero.orvalho,
-        pressao: aero.pressao,
-        visibilidadeKm: aero.visibilidadeKm,
-        latitude: aero.latitude,
-        longitude: aero.longitude,
-      );
-    }
-
-    final diasInmet =
-        _ler('INMET previsão', prevInmet, (s) => lerPrevisaoInmet(s, c.geocode)) ?? [];
-    final diasCptec = _ler('CPTEC/INPE previsão', prevCptec, lerPrevisaoCptec) ?? [];
-    previsao = combinarPrevisoes(diasInmet, diasCptec, DateTime.now());
-
-    var novosAlertas =
-        _ler('INMET alertas', avisos, (s) => lerAlertasInmet(s, c.geocode));
-    // INMET fora do ar (ou só a cópia antiga guardada): usa a cópia dos avisos do INMET
-    // publicada pela OMM.
-    if ((avisos == null || avisos.doCache || novosAlertas == null) && !_modoGuardado) {
-      final omm = await _alertasPelaOmm(c, semInmet: novosAlertas == null);
-      if (omm != null) novosAlertas = omm;
-    }
-    if (novosAlertas != null) {
-      alertas = novosAlertas;
-      if (!_modoGuardado) aoObterAlertas?.call(c, novosAlertas);
-    }
-
-    pluviometros = [
-      ...?_ler('Cemaden', cemaden, (s) => lerPluviometrosCemaden(s, c.geocode)),
-      ...?_ler('Alerta Rio', alertaRio, lerPluviometrosAlertaRio),
-    ];
-
-    // A consulta traz também as 24 horas passadas (para "comparado com ontem"); o resto
-    // do app usa só a hora atual em diante.
-    final todasHoras = _ler('Open-Meteo (por hora)', resultados[11], lerChuvaHoraria) ?? [];
-    final corte = DateTime.now().subtract(const Duration(minutes: 59));
-    horasSemana = todasHoras.where((h) => h.hora.isAfter(corte)).toList();
-    faixas15 = _ler('Open-Meteo (por hora)', resultados[11], lerChuva15min) ?? [];
-    chuvaHoraria = horasSemana.take(25).toList();
-    horasPassadas = todasHoras.where((h) => !h.hora.isAfter(corte)).toList();
-
-    await _completarComOpenMeteo(c);
-    if (c != _cidade) {
-      // A cidade mudou durante a consulta: descarta e consulta a cidade nova.
-      _limpar();
-      carregando = false;
-      atualizar();
-      return;
-    }
-
-    _concluir();
+    await _rodar(guardado: false);
   }
 
-  /// Cidade do Canadá: tudo vem do serviço meteorológico oficial de lá (ECCC).
-  Future<void> _atualizarCanada() async {
+  Future<void> _rodar({required bool guardado}) async {
+    final r = _Rodada(++_numeroRodada, guardado: guardado);
+    carregando = true;
+    final p = _partes;
+    // Na atualização da mesma cidade, o que já está na tela continua até a resposta nova.
+    p.estacaoConferida = estimativaAtual != null || medicao?.fonte == 'Aeroporto';
+    p.previsaoConferida = previsaoEstimada;
+    p.aeroportosConferidos = ventoEstimado != null;
+    _relogio?.cancel();
+    if (!guardado) {
+      _relogio = Timer(_esperaOficial, () {
+        p.estacaoConferida = p.aeroportosConferidos = p.previsaoConferida = true;
+        _mostrar(r);
+      });
+    }
+    notifyListeners();
+    try {
+      await (_cidade.noCanada ? _consultarCanada(r, p) : _consultarBrasil(r, p));
+    } finally {
+      if (_vale(r)) _concluir(r);
+    }
+  }
+
+  void _concluir(_Rodada r) {
+    _relogio?.cancel();
+    final p = _partes;
+    p.estacaoConferida = p.aeroportosConferidos = p.previsaoConferida = true;
+    _montar();
+    if (r.guardado) {
+      mostrandoGuardado = guardadoDe != null && (medicao != null || previsao.isNotEmpty);
+    } else {
+      mostrandoGuardado = false;
+      alertasConferidos = true;
+      atualizadoEm = DateTime.now();
+    }
+    carregando = false;
+    notifyListeners();
+  }
+
+  /// Mostra na tela o que chegou até agora. Na abertura com dados guardados tudo chega
+  /// junto: a tela é avisada uma vez só, no fim.
+  void _mostrar(_Rodada r) {
+    if (!_vale(r) || r.guardado) return;
+    _montar();
+    notifyListeners();
+  }
+
+  /// Cada fonte é consultada ao mesmo tempo que as outras e aparece na tela assim que
+  /// responde; uma fonte lenta não atrasa as demais.
+  Future<void> _consultarBrasil(_Rodada r, _Partes p) async {
     final c = _cidade;
-    const nome = 'ECCC (Canadá)';
-    final r = await _consultar(nome, enderecoCanada(c.idEccc!));
-    final d = _ler(nome, r, lerCanada);
-    var m = d?.medicao;
+    final temPonto = c.latitude != null && c.longitude != null;
+
+    final essenciais = Future.wait([
+      _consultarEstacao(r, c, p),
+      _receber(r, 'INMET previsão',
+          Uri.parse('https://apiprevmet3.inmet.gov.br/previsao/${c.geocode}'),
+          (s) => lerPrevisaoInmet(s, c.geocode), (dias, _) {
+        p.diasInmet = dias ?? [];
+        if (p.diasInmet.isNotEmpty) p.previsaoConferida = true;
+      }),
+      if (temPonto) _consultarHoras(r, c, p),
+    ]);
+
+    await Future.wait([
+      essenciais.then((_) {
+        final estacao = fontes['INMET estação'];
+        if (_vale(r) && estacao != null && !estacao.falhou && !estacao.doCache) {
+          mostrandoGuardado = false;
+        }
+        _mostrar(r);
+      }),
+      _consultarAlertas(r, c, essenciais),
+      _consultarCptec(r, c, p),
+      if (temPonto) _consultarEstimativa(r, c, p),
+      if (temPonto) _consultarAeroportos(r, c, p),
+      _receber(
+          r,
+          'Cemaden',
+          Uri.parse(
+              'https://resources.cemaden.gov.br/graficos/interativo/getJson2.php?uf=${c.uf}'),
+          (s) => lerPluviometrosCemaden(s, c.geocode),
+          (l, _) => p.cemaden = l ?? []),
+      if (c.ehRioDeJaneiro)
+        _receber(r, 'Alerta Rio', Uri.parse('http://websirene.rio.rj.gov.br/xml/chuvas.xml'),
+            lerPluviometrosAlertaRio, (l, _) => p.alertaRio = l ?? []),
+      if (c.ehNiteroi) ...[
+        _receber(r, 'Defesa Civil de Niterói (boletim)',
+            Uri.parse('https://www.defesacivildeniteroi.com.br/monitoramento/'),
+            lerBoletimNiteroi, (texto, resposta) {
+          boletimNiteroi = texto;
+          boletimObtidoEm = resposta?.obtidoEm;
+        }),
+        _receber(r, 'Defesa Civil de Niterói (sirenes)',
+            Uri.parse('https://svidaniteroi.com.br/mapa_iframe/'), lerSirenesNiteroi,
+            (l, _) => sirenes = l ?? []),
+      ],
+      if (c.ehItajuba)
+        _receber(
+            r,
+            'UNIFEI (estação)',
+            Uri.parse(
+                'https://meteorologia.unifei.edu.br/homepage/blocks/current/updater.php?interval=20'),
+            lerEstacaoUnifei,
+            (m, _) => p.unifei = m),
+    ]);
+  }
+
+  /// Consulta uma fonte, lê a resposta e mostra na tela, se a cidade ainda for a mesma.
+  Future<void> _receber<T>(_Rodada r, String nome, Uri uri, T? Function(String) leitor,
+      void Function(T?, RespostaFonte?) guardar,
+      {Encoding codificacao = utf8}) async {
+    final resposta = await _consultar(r, nome, uri, codificacao: codificacao);
+    if (!_vale(r)) return;
+    guardar(_ler(r, nome, resposta, leitor), resposta);
+    _mostrar(r);
+  }
+
+  Future<void> _consultarEstacao(_Rodada r, Cidade c, _Partes p) async {
+    const nome = 'INMET estação';
+    final resposta = await _consultar(
+        r, nome, Uri.parse('https://apiprevmet3.inmet.gov.br/estacao/proxima/${c.geocode}'));
+    if (!_vale(r)) return;
+    var m = _ler(r, nome, resposta, lerEstacaoInmet) ?? p.estacao;
+    // Estação escolhida pelo usuário (Detalhes de agora › Trocar estação), se tiver medição
+    // recente; senão, fica a automática.
+    if (!r.guardado) {
+      final escolhida = await estacaoEscolhida(c.geocode);
+      if (escolhida != null && escolhida.$1 != m?.codigo) {
+        final outra = await medirEscolhida(escolhida, _http);
+        if (outra != null && medicaoOficialValida(outra, DateTime.now())) m = outra;
+      }
+      if (!_vale(r)) return;
+    }
+    // O INMET mede a distância a partir de um ponto próprio; recalcula a partir da sede.
     if (m != null && c.latitude != null && c.longitude != null) {
       m = comDistanciaDe(m, c.latitude!, c.longitude!);
     }
-    medicao = m;
-    medicaoReserva = null;
-    ventoAeroporto = null;
-    ceuAeroporto = null;
-    previsao = d?.dias ?? [];
-    chuvaHoraria = d?.horas ?? [];
-    horasSemana = chuvaHoraria;
-    horasPassadas = [];
-    horasOficiais = chuvaHoraria.isNotEmpty;
-    final novos = d?.alertas;
-    if (novos != null) alertas = novos;
-    pluviometros = [];
-    ondas = [];
-    sirenes = [];
-    await _completarComOpenMeteo(c);
-    if (c != _cidade) {
-      _limpar();
-      carregando = false;
-      atualizar();
+    p.estacao = m;
+    p.estacaoConferida = true;
+    _mostrar(r);
+  }
+
+  /// Traz também as 24 horas passadas (para "comparado com ontem"); o resto do app usa só
+  /// a hora atual em diante.
+  Future<void> _consultarHoras(_Rodada r, Cidade c, _Partes p) async {
+    const nome = 'Open-Meteo (por hora)';
+    final resposta =
+        await _consultar(r, nome, _enderecoChuvaHoraria(c.latitude!, c.longitude!));
+    if (!_vale(r)) return;
+    p.horas = _ler(r, nome, resposta, lerChuvaHoraria) ?? [];
+    faixas15 = _ler(r, nome, resposta, lerChuva15min) ?? [];
+    _mostrar(r);
+  }
+
+  /// Estimativa por modelo: completa o que falta de oficial e traz os dias 8 a 16.
+  Future<void> _consultarEstimativa(_Rodada r, Cidade c, _Partes p) => _receber(
+      r,
+      'Open-Meteo (estimativa)',
+      _enderecoOpenMeteo(c.latitude!, c.longitude!),
+      lerOpenMeteo,
+      (om, _) => p.estimativa = om);
+
+  /// A lista de alertas do INMET é a consulta mais pesada (quase 1 MB, o país inteiro):
+  /// começa depois das essenciais, ou em 3 segundos se elas demorarem.
+  Future<void> _consultarAlertas(_Rodada r, Cidade c, Future<void> essenciais) async {
+    const nome = 'INMET alertas';
+    if (!r.guardado) {
+      await essenciais.then<void>((_) {}).timeout(_esperaAlertas, onTimeout: () {});
+      if (!_vale(r)) return;
+    }
+    final avisos =
+        await _consultar(r, nome, Uri.parse('https://apiprevmet3.inmet.gov.br/avisos/ativos'));
+    if (!_vale(r)) return;
+    var novos = _ler(r, nome, avisos, (s) => lerAlertasInmet(s, c.geocode));
+    if (r.guardado) {
+      if (novos != null) alertas = novos;
       return;
     }
-    _concluir();
+    // INMET fora do ar (ou só a cópia antiga guardada): usa a cópia dos avisos do INMET
+    // publicada pela OMM. Enquanto isso, mostra a cópia guardada, se houver.
+    if (avisos == null || avisos.doCache || novos == null) {
+      if (novos != null) {
+        alertas = novos;
+        _mostrar(r);
+      }
+      final omm = await _alertasPelaOmm(r, c, semInmet: novos == null);
+      if (!_vale(r)) return;
+      if (omm != null) novos = omm;
+    }
+    if (novos != null) {
+      alertas = novos;
+      aoObterAlertas?.call(c, novos);
+    }
+    alertasConferidos = true;
+    _mostrar(r);
   }
 
-  /// A busca de METAR por área deixa estações de fora (ex.: Cabo Frio). Por isso:
-  /// 1) lista de estações da área; 2) medições dessas estações pelos códigos.
-  Future<RespostaFonte?> _consultarAeroportos(double lat, double lon) async {
-    const nome = 'Aeroportos (vento)';
-    final area = _areaAeroportos(lat, lon);
-    final estacoes = await _consultar(
-        nome, Uri.parse('https://aviationweather.gov/api/data/stationinfo?bbox=$area&format=json'));
-    if (estacoes == null) return null;
-    List<String> codigos;
-    try {
-      codigos = lerCodigosAeroportos(estacoes.corpo);
-    } catch (_) {
-      return null;
+  /// O CPTEC usa um código próprio: previsão e ondas dependem dele.
+  Future<void> _consultarCptec(_Rodada r, Cidade c, _Partes p) async {
+    final id = c.idCptec ?? await _descobrirIdCptec(r, c);
+    if (!_vale(r)) return;
+    if (id == null) {
+      p.diasCptec = [];
+      ondas = [];
+      p.previsaoConferida = true;
+      _mostrar(r);
+      return;
     }
-    if (codigos.isEmpty) {
-      fontes.remove(nome);
-      return null;
-    }
-    return _consultar(nome,
-        Uri.parse('https://aviationweather.gov/api/data/metar?ids=${codigos.join(',')}&format=json'));
+    await Future.wait([
+      _receber(r, 'CPTEC/INPE previsão',
+          Uri.parse('https://servicos.cptec.inpe.br/XML/cidade/7dias/$id/previsao.xml'),
+          lerPrevisaoCptec, (dias, _) => p.diasCptec = dias ?? [],
+          codificacao: latin1),
+      _consultarOndas(r, id),
+    ]);
   }
 
-  /// Usa o Open-Meteo só para o que ficou sem dado oficial:
-  /// medição atual (sem estação a até 50 km com medição de até 3 h), vento e previsão.
-  Future<void> _completarComOpenMeteo(Cidade c) async {
+  /// Cidade do Canadá: tudo vem do serviço meteorológico oficial de lá (ECCC).
+  Future<void> _consultarCanada(_Rodada r, _Partes p) async {
+    final c = _cidade;
+    await Future.wait([
+      _receber(r, 'ECCC (Canadá)', enderecoCanada(c.idEccc!), lerCanada, (d, _) {
+        var m = d?.medicao;
+        if (m != null && c.latitude != null && c.longitude != null) {
+          m = comDistanciaDe(m, c.latitude!, c.longitude!);
+        }
+        p.estacao = m;
+        p.diasCanada = d?.dias ?? [];
+        p.horas = d?.horas ?? [];
+        final novos = d?.alertas;
+        if (novos != null) alertas = novos;
+        p.estacaoConferida = p.aeroportosConferidos = p.previsaoConferida = true;
+        if (!r.guardado) alertasConferidos = true;
+      }),
+      if (c.latitude != null && c.longitude != null) _consultarEstimativa(r, c, p),
+    ]);
+  }
+
+  /// Calcula o que a tela mostra a partir do que cada fonte respondeu até agora: escolhe o
+  /// dado oficial mais recente e usa a estimativa só para o que ficou sem dado oficial.
+  void _montar() {
+    final c = _cidade;
+    final p = _partes;
+    final agora = DateTime.now();
+
+    if (c.noCanada) {
+      medicao = p.estacao;
+      previsao = p.diasCanada;
+      chuvaHoraria = p.horas;
+      horasSemana = p.horas;
+      horasOficiais = p.horas.isNotEmpty;
+    } else {
+      medicao = p.estacao;
+      medicaoReserva = null;
+      final local = escolherEstacaoLocal(p.unifei, medicao, c, agora);
+      if (local != null) {
+        medicaoReserva = medicao;
+        medicao = local;
+      }
+      ventoAeroporto = escolherVentoAeroporto(p.aeroportos, medicao, c, agora);
+      ceuAeroporto = escolherCeuAeroporto(p.aeroportos, c, agora);
+
+      // Sem estação do INMET perto e recente: usa a medição oficial do aeroporto
+      // (Aeronáutica, DECEA) a até 30 km, antes de cair na estimativa por modelo.
+      final aero = ventoAeroporto;
+      if (p.estacaoConferida &&
+          !medicaoOficialValida(medicao, agora) &&
+          aero != null &&
+          aero.temperatura != null &&
+          c.latitude != null &&
+          aero.distanciaKm(c.latitude!, c.longitude!) <= 30) {
+        medicaoReserva = medicao;
+        medicao = Medicao(
+          fonte: 'Aeroporto',
+          estacao: 'Aeronáutica (DECEA) no aeroporto ${aero.nome}, ${aero.codigo}',
+          codigo: aero.codigo,
+          hora: aero.hora,
+          distanciaKm: aero.distanciaKm(c.latitude!, c.longitude!),
+          temperatura: aero.temperatura,
+          umidade: aero.umidade,
+          ventoKmh: aero.ventoKmh,
+          rajadaKmh: aero.rajadaKmh,
+          ventoDirecao: aero.direcao,
+          orvalho: aero.orvalho,
+          pressao: aero.pressao,
+          visibilidadeKm: aero.visibilidadeKm,
+          latitude: aero.latitude,
+          longitude: aero.longitude,
+        );
+      }
+
+      previsao = combinarPrevisoes(p.diasInmet, p.diasCptec, agora);
+      pluviometros = [...p.cemaden, ...p.alertaRio];
+      final corte = agora.subtract(const Duration(minutes: 59));
+      horasSemana = p.horas.where((h) => h.hora.isAfter(corte)).toList();
+      chuvaHoraria = horasSemana.take(25).toList();
+      horasPassadas = p.horas.where((h) => !h.hora.isAfter(corte)).toList();
+    }
+    _completarComEstimativa(p, agora);
+  }
+
+  /// Usa o Open-Meteo só para o que ficou sem dado oficial: medição atual (sem estação a
+  /// até 50 km com medição de até 3 h), vento e previsão.
+  void _completarComEstimativa(_Partes p, DateTime agora) {
     estimativaAtual = null;
     ventoEstimado = null;
     previsaoEstimada = false;
     previsaoExtra = [];
-    final agora = DateTime.now();
-    final semAtual = !medicaoOficialValida(medicao, agora);
-    final semVento = ventoAeroporto == null && medicao?.ventoKmh == null;
-    final semPrevisao = previsao.isEmpty;
-    // Sempre consulta: além de completar o que falta, traz os dias 8 a 16 (estimativa).
-    if (c.latitude == null || c.longitude == null) return;
-    final r = await _consultar('Open-Meteo (estimativa)', _enderecoOpenMeteo(c.latitude!, c.longitude!));
-    final om = _ler('Open-Meteo (estimativa)', r, lerOpenMeteo);
+    final om = p.estimativa;
     if (om == null) return;
-    if (semAtual) {
-      estimativaAtual = om.atual;
-    } else if (semVento && om.atual?.ventoKmh != null) {
+    if (!medicaoOficialValida(medicao, agora)) {
+      // O aeroporto ainda pode responder com medição oficial.
+      if (p.estacaoConferida && p.aeroportosConferidos) estimativaAtual = om.atual;
+    } else if (p.aeroportosConferidos &&
+        ventoAeroporto == null &&
+        medicao?.ventoKmh == null &&
+        om.atual?.ventoKmh != null) {
       ventoEstimado = om.atual;
     }
-    if (semPrevisao && om.dias.isNotEmpty) {
+    if (previsao.isEmpty && p.previsaoConferida && om.dias.isNotEmpty) {
       final hoje = DateTime(agora.year, agora.month, agora.day);
       previsao = om.dias.where((d) => !d.dia.isBefore(hoje)).take(7).toList();
       previsaoEstimada = true;
@@ -429,82 +539,127 @@ class Repositorio extends ChangeNotifier {
     }
   }
 
+  /// A busca de METAR por área deixa estações de fora (ex.: Cabo Frio). Por isso:
+  /// 1) lista de estações da área; 2) medições dessas estações pelos códigos.
+  Future<void> _consultarAeroportos(_Rodada r, Cidade c, _Partes p) async {
+    const nome = 'Aeroportos (vento)';
+    final area = _areaAeroportos(c.latitude!, c.longitude!);
+    final estacoes = await _consultar(r, nome,
+        Uri.parse('https://aviationweather.gov/api/data/stationinfo?bbox=$area&format=json'));
+    if (!_vale(r)) return;
+    var codigos = <String>[];
+    try {
+      if (estacoes != null) {
+        codigos = lerCodigosAeroportos(estacoes.corpo);
+        if (codigos.isEmpty) fontes.remove(nome);
+      }
+    } catch (_) {
+      // Lista ilegível: segue sem os aeroportos.
+    }
+    final boletins = codigos.isEmpty
+        ? null
+        : await _consultar(
+            r,
+            nome,
+            Uri.parse('https://aviationweather.gov/api/data/metar'
+                '?ids=${codigos.join(',')}&format=json'));
+    if (!_vale(r)) return;
+    p.aeroportos = _ler(r, nome, boletins, lerVentoAeroportos) ?? [];
+    p.aeroportosConferidos = true;
+    _mostrar(r);
+  }
+
   /// Ondas só existem para cidades do litoral; nas outras o CPTEC responde com erro,
   /// que aqui não conta como fonte com problema.
-  Future<RespostaFonte?> _consultarOndas(Cidade c) async {
-    if (c.idCptec == null) return null;
+  Future<void> _consultarOndas(_Rodada r, int id) async {
+    const nome = 'CPTEC/INPE ondas';
+    RespostaFonte? resposta;
     try {
-      final r = await _http.obter(
-        Uri.parse('https://servicos.cptec.inpe.br/XML/cidade/${c.idCptec}/todos/tempos/ondas.xml'),
+      resposta = await _http.obter(
+        Uri.parse('https://servicos.cptec.inpe.br/XML/cidade/$id/todos/tempos/ondas.xml'),
         codificacao: latin1,
+        somenteGuardado: r.guardado,
       );
-      if (!r.corpo.contains('<previsao>')) return null;
-      if (!_modoGuardado) fontes['CPTEC/INPE ondas'] = EstadoFonte(obtidoEm: r.obtidoEm, doCache: r.doCache);
-      return r;
+      if (!resposta.corpo.contains('<previsao>')) resposta = null;
     } catch (_) {
-      return null;
+      // Cidade sem mar, ou CPTEC fora do ar.
     }
+    if (!_vale(r)) return;
+    if (resposta != null && !r.guardado) {
+      fontes[nome] = EstadoFonte(obtidoEm: resposta.obtidoEm, doCache: resposta.doCache);
+    }
+    ondas = _ler(r, nome, resposta, lerOndasCptec) ?? [];
+    _mostrar(r);
   }
 
   /// O CPTEC usa um código próprio; procura pelo nome da cidade (sem enviar mais nada).
   /// Tenta o nome completo e, se não achar, a palavra mais longa do nome
   /// (o CPTEC escreve alguns nomes de outro jeito: "Armação de Búzios").
-  Future<void> _descobrirIdCptec() async {
-    final c = _cidade;
+  Future<int?> _descobrirIdCptec(_Rodada r, Cidade c) async {
     final buscas = {semAcento(c.nome), palavraPrincipal(c.nome)};
     for (final termo in buscas) {
       try {
-        final r = await _http.obter(
+        final resposta = await _http.obter(
           Uri.https('servicos.cptec.inpe.br', '/XML/listaCidades', {'city': termo}),
           codificacao: latin1,
+          somenteGuardado: r.guardado,
         );
-        final id = idCptecDaLista(lerListaCidadesCptec(r.corpo), c);
+        if (!_vale(r)) return null;
+        final id = idCptecDaLista(lerListaCidadesCptec(resposta.corpo), c);
         if (id != null) {
           _cidade = c.comIdCptec(id);
           aoCompletarCidade?.call(_cidade);
-          return;
+          return id;
         }
       } catch (_) {
         // Sem o código do CPTEC a previsão usa só o INMET.
       }
+      if (!_vale(r)) return null;
     }
+    return null;
   }
 
-  Future<RespostaFonte?> _consultar(String nome, Uri uri,
+  Future<RespostaFonte?> _consultar(_Rodada r, String nome, Uri uri,
       {Encoding codificacao = utf8}) async {
     try {
-      final r = await _http.obter(uri, codificacao: codificacao);
-      if (_modoGuardado) {
-        if (guardadoDe == null || r.obtidoEm.isAfter(guardadoDe!)) guardadoDe = r.obtidoEm;
-        return r;
+      final resposta =
+          await _http.obter(uri, codificacao: codificacao, somenteGuardado: r.guardado);
+      if (!_vale(r)) return null;
+      if (r.guardado) {
+        if (guardadoDe == null || resposta.obtidoEm.isAfter(guardadoDe!)) {
+          guardadoDe = resposta.obtidoEm;
+        }
+      } else {
+        fontes[nome] = EstadoFonte(obtidoEm: resposta.obtidoEm, doCache: resposta.doCache);
       }
-      fontes[nome] = EstadoFonte(obtidoEm: r.obtidoEm, doCache: r.doCache);
-      return r;
+      return resposta;
     } catch (e) {
-      if (!_modoGuardado) fontes[nome] = EstadoFonte(obtidoEm: null, doCache: false, erro: '$e');
+      if (_vale(r) && !r.guardado) {
+        fontes[nome] = EstadoFonte(obtidoEm: null, doCache: false, erro: '$e');
+      }
       return null;
     }
   }
 
   /// Avisos do INMET pela cópia da OMM, pela mesorregião da cidade. Devolve null se a OMM
   /// também falhar, ou se só houver cópia guardada e o INMET tiver a dele ([semInmet] falso).
-  Future<List<Alerta>?> _alertasPelaOmm(Cidade c, {required bool semInmet}) async {
+  Future<List<Alerta>?> _alertasPelaOmm(_Rodada r, Cidade c, {required bool semInmet}) async {
     final meso = (await Mesorregioes.carregar()).de(c.geocode);
-    if (meso == null) return null;
+    if (meso == null || !_vale(r)) return null;
     const nome = 'OMM (cópia dos avisos do INMET)';
-    final r = await _consultar(nome, Uri.parse(enderecoAlertasOmm));
-    if (r == null || (r.doCache && !semInmet)) return null;
-    return _ler(nome, r, (s) => lerAlertasOmm(s, meso));
+    final resposta = await _consultar(r, nome, Uri.parse(enderecoAlertasOmm));
+    if (resposta == null || (resposta.doCache && !semInmet)) return null;
+    return _ler(r, nome, resposta, (s) => lerAlertasOmm(s, meso));
   }
 
-  T? _ler<T>(String nome, RespostaFonte? r, T? Function(String) leitor) {
-    if (r == null) return null;
+  T? _ler<T>(_Rodada r, String nome, RespostaFonte? resposta, T? Function(String) leitor) {
+    if (resposta == null) return null;
     try {
-      return leitor(r.corpo);
+      return leitor(resposta.corpo);
     } catch (e) {
-      if (!_modoGuardado) {
+      if (!r.guardado) {
         fontes[nome] = EstadoFonte(
-            obtidoEm: r.obtidoEm, doCache: r.doCache, erro: 'formato inesperado');
+            obtidoEm: resposta.obtidoEm, doCache: resposta.doCache, erro: 'formato inesperado');
       }
       return null;
     }

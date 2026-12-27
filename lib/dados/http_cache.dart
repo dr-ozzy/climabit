@@ -16,19 +16,31 @@ class RespostaFonte {
 ///
 /// Nenhum dado do usuário é enviado: só o endereço da fonte (com o código da cidade).
 class HttpCache {
-  HttpCache({http.Client? cliente}) : _cliente = cliente ?? http.Client();
+  HttpCache({http.Client? cliente})
+      : _cliente = cliente ?? http.Client(),
+        _proprio = cliente == null;
 
-  final http.Client _cliente;
+  http.Client _cliente;
+  final bool _proprio;
 
-  /// Ligado: devolve só a cópia guardada no aparelho, sem ir à internet (abertura rápida).
-  bool somenteGuardado = false;
+  /// Interrompe as consultas em andamento (a cidade mudou), para a internet ficar livre
+  /// para as novas.
+  void interromper() {
+    if (!_proprio) return;
+    final antigo = _cliente;
+    _cliente = http.Client();
+    antigo.close();
+  }
 
   static const _cabecalhos = {'User-Agent': 'ClimaBit/1.17 (Android)'};
 
+  /// [somenteGuardado]: devolve só a cópia guardada no aparelho, sem ir à internet
+  /// (abertura rápida).
   Future<RespostaFonte> obter(
     Uri uri, {
     Encoding codificacao = utf8,
     Duration limite = const Duration(seconds: 20),
+    bool somenteGuardado = false,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final chave = 'cache:$uri';

@@ -34,11 +34,21 @@ class TelaAlertas extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 32),
                     child: Column(children: [
-                      Icon(Icons.check_circle_outline,
-                          size: 48, color: tema.colorScheme.primary),
+                      if (repo.conferindoAlertas)
+                        const SizedBox(
+                            width: 48, height: 48, child: CircularProgressIndicator())
+                      else
+                        Icon(
+                            estado?.falhou == true
+                                ? Icons.cloud_off
+                                : Icons.check_circle_outline,
+                            size: 48,
+                            color: tema.colorScheme.primary),
                       const SizedBox(height: 12),
                       Text(
-                        estado?.falhou == true
+                        repo.conferindoAlertas
+                            ? 'Conferindo alertas…'
+                            : estado?.falhou == true
                             ? 'O INMET não respondeu (${causaDoErro(estado?.erro)}). '
                                 'Puxe a tela para baixo para tentar de novo.'
                             : 'Nenhum alerta oficial do INMET para ${repo.cidade.nome} agora.',

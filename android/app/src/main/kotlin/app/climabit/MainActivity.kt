@@ -115,59 +115,63 @@ class MainActivity : FlutterActivity() {
                 else result.error("sem_sinal", "Não foi possível obter a localização", null)
             }
         }
-        // Tenta um provedor por vez (rede primeiro; GPS se a rede não responder em 20 s).
         val fila = provedores.filter { it != LocationManager.PASSIVE_PROVIDER }
         if (fila.isEmpty()) {
             result.error("desligada", "A localização do aparelho está desligada", null)
             return
         }
-        tentar(lm, fila, 0) { responder(it) }
+        pedirATodos(lm, fila) { responder(it) }
     }
 
+    /// Pede a posição à rede e ao GPS ao mesmo tempo. Vale a primeira que chegar; as outras
+    /// buscas são canceladas. Sem resposta em 20 segundos, devolve nulo.
     @Suppress("MissingPermission")
-    private fun tentar(
-        lm: LocationManager,
-        fila: List<String>,
-        i: Int,
-        fim: (Location?) -> Unit,
-    ) {
-        if (i >= fila.size) {
-            fim(null)
-            return
-        }
+    private fun pedirATodos(lm: LocationManager, fila: List<String>, fim: (Location?) -> Unit) {
         val principal = Handler(Looper.getMainLooper())
+        val cancelamentos = mutableListOf<() -> Unit>()
         var terminou = false
-        val proximo = {
-            if (!terminou) {
-                terminou = true
-                tentar(lm, fila, i + 1, fim)
+        var faltam = fila.size
+
+        fun terminar(loc: Location?) {
+            if (terminou) return
+            terminou = true
+            principal.removeCallbacksAndMessages(null)
+            cancelamentos.forEach { c -> runCatching { c() } }
+            fim(loc)
+        }
+        // Um provedor sem posição não encerra a busca: espera os outros.
+        fun recebeu(loc: Location?) {
+            if (loc != null) {
+                terminar(loc)
+            } else {
+                faltam--
+                if (faltam == 0) terminar(null)
             }
         }
-        val recebeu: (Location?) -> Unit = { loc ->
-            if (!terminou) {
-                if (loc != null) {
-                    terminou = true
-                    fim(loc)
+
+        principal.postDelayed({ terminar(null) }, 20_000)
+        for (provedor in fila) {
+            if (terminou) break
+            val pedido = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val cancelar = CancellationSignal()
+                    cancelamentos.add { cancelar.cancel() }
+                    lm.getCurrentLocation(provedor, cancelar, mainExecutor) { recebeu(it) }
                 } else {
-                    proximo()
+                    val ouvinte = object : android.location.LocationListener {
+                        override fun onLocationChanged(l: Location) = recebeu(l)
+                        // No Android 10 e anteriores estes três são obrigatórios.
+                        @Deprecated("Deprecated in Java")
+                        override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
+                        override fun onProviderEnabled(p: String) {}
+                        override fun onProviderDisabled(p: String) {}
+                    }
+                    cancelamentos.add { lm.removeUpdates(ouvinte) }
+                    @Suppress("DEPRECATION")
+                    lm.requestSingleUpdate(provedor, ouvinte, Looper.getMainLooper())
                 }
             }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val cancelar = CancellationSignal()
-            lm.getCurrentLocation(fila[i], cancelar, mainExecutor) { recebeu(it) }
-            principal.postDelayed({
-                if (!terminou) cancelar.cancel()
-                proximo()
-            }, 20_000)
-        } else {
-            val ouvinte = android.location.LocationListener { recebeu(it) }
-            @Suppress("DEPRECATION")
-            lm.requestSingleUpdate(fila[i], ouvinte, Looper.getMainLooper())
-            principal.postDelayed({
-                if (!terminou) lm.removeUpdates(ouvinte)
-                proximo()
-            }, 20_000)
+            if (pedido.isFailure) recebeu(null)
         }
     }
 
