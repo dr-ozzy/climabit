@@ -38,7 +38,8 @@ class _TelaSeusDadosState extends State<TelaSeusDados> {
         RegExp(marcador).allMatches(p.getString(chave) ?? '').length;
     setState(() => _itens = [
           ('Cidades salvas', '${contar('cidades_salvas', '"geocode"')} cidade(s)'),
-          ('Cidade mostrada e cidade dos avisos', 'código do município (sem a sua localização)'),
+          ('Cidade mostrada, cidade dos avisos e última cidade em que o celular foi localizado',
+              'só o município (sem a sua posição e sem histórico)'),
           ('Rotinas de atividades', '${contar('rotinas', '"a":')} rotina(s)'),
           ('Escolhas', 'avisos ligados ou não, intervalo, atividade escolhida, ajustes dos avisos'),
           ('Cópias das últimas consultas', '${copias.length} fonte(s), ${(bytes / 1024).round()} KB '

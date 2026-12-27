@@ -23,6 +23,7 @@ final _plugin = FlutterLocalNotificationsPlugin();
 
 /// Número fixo da notificação de alertas (uma só para todos os alertas da cidade).
 const _idAlerta = 7100;
+const _idChuva = 900001;
 
 /// Versões antigas criavam uma notificação por alerta; apaga as que sobraram na tela.
 Future<void> _apagarNotificacoesAntigasDeAlerta() async {
@@ -136,6 +137,17 @@ class Notificacoes {
         constraints: Constraints(networkType: NetworkType.connected),
         existingWorkPolicy: ExistingWorkPolicy.replace,
       );
+
+  /// Os avisos passaram para outra cidade: tira da tela os da cidade anterior, esquece o que
+  /// já foi avisado (um alerta pode valer para as duas) e confere a cidade nova já.
+  static Future<void> cidadeDosAvisosMudou() async {
+    await _plugin.cancel(id: _idAlerta);
+    await _plugin.cancel(id: _idChuva);
+    final p = await SharedPreferences.getInstance();
+    await p.remove(_vistos);
+    await p.remove(_chuvaAvisada);
+    await verificarAgora();
+  }
 
   /// Marca alertas como já vistos (o usuário já está vendo no app).
   static Future<void> marcarVistos(Iterable<Alerta> alertas) async {
@@ -433,7 +445,7 @@ Future<void> _mostrarAvisoChuva(
     {bool exemplo = false}) async {
   await _iniciarPlugin();
   await _plugin.show(
-    id: exemplo ? 900002 : 900001,
+    id: exemplo ? 900002 : _idChuva,
     // Curta e direta: "☔ Niterói" e uma linha com o horário.
     title: exemplo ? '☔ Exemplo · ${cidade.nome}' : '☔ ${cidade.nome}',
     body: linhaChuva(aviso, faixas),

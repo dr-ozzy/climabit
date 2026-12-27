@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 import 'dados/cidade.dart';
+import 'dados/cidade_automatica.dart';
+import 'dados/localizacao.dart';
 import 'dados/mare.dart';
 import 'dados/municipios.dart';
 import 'dados/notificacoes.dart';
@@ -43,7 +45,7 @@ Future<void> main() async {
       prefs.salvarCidades([
         for (final c in prefs.cidadesSalvas) c == cidade ? cidade : c,
       ]);
-      if (prefs.cidadeDosAvisos == cidade) prefs.definirCidadeDosAvisos(cidade);
+      if (prefs.cidadeFixaDosAvisos == cidade) prefs.fixarCidadeDosAvisos(cidade);
     };
   // Widgets da tela inicial: redesenha quando termina cada consulta.
   var carregava = false;
@@ -52,16 +54,18 @@ Future<void> main() async {
     carregava = repo.carregando;
   });
   agendarAtualizacaoDosWidgets();
-  runApp(ClimaBrApp(repo: repo, prefs: prefs));
   // Abre na hora com os últimos dados guardados e, em seguida, busca os novos.
-  repo.carregarGuardado().whenComplete(repo.atualizar);
+  final guardado = repo.carregarGuardado();
+  guardado.whenComplete(repo.atualizar);
+  runApp(ClimaBrApp(repo: repo, prefs: prefs, guardado: guardado));
 }
 
 class ClimaBrApp extends StatelessWidget {
-  const ClimaBrApp({super.key, required this.repo, required this.prefs});
+  const ClimaBrApp({super.key, required this.repo, required this.prefs, this.guardado});
 
   final Repositorio repo;
   final Preferencias prefs;
+  final Future<void>? guardado;
 
   @override
   Widget build(BuildContext context) {
@@ -78,7 +82,7 @@ class ClimaBrApp extends StatelessWidget {
         brightness: Brightness.dark,
         useMaterial3: true,
       ),
-      home: Inicio(repo: repo, prefs: prefs),
+      home: Inicio(repo: repo, prefs: prefs, guardado: guardado),
     );
   }
 }
@@ -99,17 +103,100 @@ const _destinos = [
 
 /// Estrutura principal: barra superior com a cidade e navegação entre as abas.
 class Inicio extends StatefulWidget {
-  const Inicio({super.key, required this.repo, required this.prefs});
+  const Inicio({super.key, required this.repo, required this.prefs, this.guardado});
 
   final Repositorio repo;
   final Preferencias prefs;
+
+  /// Termina quando os dados guardados já estão na tela (só depois a cidade pode trocar).
+  final Future<void>? guardado;
 
   @override
   State<Inicio> createState() => _InicioState();
 }
 
-class _InicioState extends State<Inicio> {
+class _InicioState extends State<Inicio> with WidgetsBindingObserver {
   int _aba = 0;
+  bool _conferindo = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _conferirCidade());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _conferirCidade();
+  }
+
+  /// Ao abrir o app ou voltar a ele: troca para a cidade em que o celular está.
+  Future<void> _conferirCidade() async {
+    if (_conferindo) return;
+    _conferindo = true;
+    try {
+      await widget.guardado;
+      final prefs = widget.prefs;
+      if (prefs.cidadeAutomatica == null) {
+        if (await Localizacao.permitida()) {
+          await prefs.definirCidadeAutomatica(true);
+        } else {
+          await _perguntarCidadeAutomatica();
+        }
+      }
+      final antes = widget.repo.cidade;
+      final nova = await conferirCidade(prefs, widget.repo);
+      if (nova == null || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Você está em ${nova.nome}. O app trocou de cidade.'),
+        duration: const Duration(seconds: 8),
+        persist: false,
+        action: SnackBarAction(
+          label: 'Voltar para ${antes.nome}',
+          onPressed: () => mostrarCidade(prefs, widget.repo, antes),
+        ),
+      ));
+    } catch (e) {
+      debugPrint('ClimaBit: falha ao conferir a cidade: $e');
+    } finally {
+      _conferindo = false;
+    }
+  }
+
+  /// Pergunta uma vez só; depois, a escolha fica na tela Cidades.
+  Future<void> _perguntarCidadeAutomatica() async {
+    if (!mounted) return;
+    final sim = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        title: const Text('Trocar de cidade sozinho?'),
+        content: const Text('Quando você viajar, o ClimaBit mostra o clima e os avisos da cidade '
+            'em que você está, ao abrir o app.\n\n'
+            'Para isso ele usa a localização aproximada, que não sai do celular.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Não')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Sim')),
+        ],
+      ),
+    );
+    if (sim == null) return;
+    await widget.prefs.definirCidadeAutomatica(sim);
+    if (!sim) return;
+    try {
+      await Localizacao.obter(); // Mostra o pedido de permissão do Android.
+    } on ErroLocalizacao catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.mensagem)));
+    }
+  }
 
   void _abrirAlertas() {
     Navigator.of(context).push(MaterialPageRoute<void>(
@@ -275,7 +362,8 @@ Future<void> _atualizarPosicoes(Preferencias prefs) async {
       return c.comPosicao(ref.latitude!, ref.longitude!);
     }
     await prefs.salvarCidades([for (final c in prefs.cidadesSalvas) atualizar(c)]);
-    await prefs.definirCidadeDosAvisos(atualizar(prefs.cidadeDosAvisos));
+    final fixa = prefs.cidadeFixaDosAvisos;
+    if (fixa != null) await prefs.fixarCidadeDosAvisos(atualizar(fixa));
   } catch (_) {
     // Sem a lista, as cidades continuam com o ponto anterior.
   }

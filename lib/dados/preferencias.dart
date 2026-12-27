@@ -10,13 +10,30 @@ class Preferencias {
 
   final SharedPreferences _p;
 
-  static Future<Preferencias> carregar() async =>
-      Preferencias._(await SharedPreferences.getInstance());
+  static Future<Preferencias> carregar() async {
+    final p = Preferencias._(await SharedPreferences.getInstance());
+    await p._migrarCidadeDosAvisos();
+    return p;
+  }
+
+  /// Até a 1.27.5 a cidade dos avisos era sempre gravada (Niterói, se ninguém escolhesse) e
+  /// não acompanhava a cidade mostrada. Só fica fixa a que foi escolhida de propósito.
+  Future<void> _migrarCidadeDosAvisos() async {
+    final s = _p.getString(_cidadeAvisosAntiga);
+    if (s == null) return;
+    final c = Cidade.fromJson(jsonDecode(s) as Map<String, dynamic>);
+    if (c != niteroi && c != cidadeAtual) await fixarCidadeDosAvisos(c);
+    await _p.remove(_cidadeAvisosAntiga);
+  }
 
   static const _salvas = 'cidades_salvas';
   static const _atual = 'cidade_atual';
   static const _avisos = 'avisos_ligados';
-  static const _cidadeAvisos = 'cidade_avisos';
+  static const _cidadeAvisosAntiga = 'cidade_avisos';
+  static const _cidadeAvisosFixa = 'cidade_avisos_fixa';
+  static const _automatica = 'cidade_automatica';
+  static const _ultimaLocalizada = 'cidade_localizada';
+  static const _salvaSozinha = 'cidade_salva_sozinha';
   static const _intervalo = 'avisos_intervalo_min';
   static const _avisoChuva = 'aviso_chuva';
   static const _nivelAlerta = 'nivel_minimo_alerta';
@@ -45,6 +62,31 @@ class Preferencias {
 
   Future<void> definirCidadeAtual(Cidade c) => _p.setInt(_atual, c.geocode);
 
+  /// Mostra [c] e a põe na lista. Uma cidade que entrou sozinha pela localização sai da
+  /// lista quando outra entra do mesmo jeito: a lista não vira um histórico de viagens.
+  Future<void> mostrar(Cidade c, {bool automatica = false}) async {
+    var lista = cidadesSalvas;
+    final nova = !lista.contains(c);
+    final sozinha = _p.getInt(_salvaSozinha);
+    if (automatica && nova) {
+      lista = lista.where((s) => s.geocode != sozinha).toList();
+      await _p.setInt(_salvaSozinha, c.geocode);
+    } else if (!automatica && sozinha == c.geocode) {
+      await _p.remove(_salvaSozinha);
+    }
+    if (nova) await salvarCidades([...lista, c]);
+    await definirCidadeAtual(c);
+  }
+
+  /// Trocar de cidade sozinho ao abrir o app (nulo = ainda não foi perguntado).
+  bool? get cidadeAutomatica => _p.getBool(_automatica);
+  Future<void> definirCidadeAutomatica(bool v) => _p.setBool(_automatica, v);
+
+  /// Código do último município em que o celular foi localizado (só o último).
+  int? get ultimaLocalizada => _p.getInt(_ultimaLocalizada);
+  Future<void> definirUltimaLocalizada(Cidade? c) =>
+      c == null ? _p.remove(_ultimaLocalizada) : _p.setInt(_ultimaLocalizada, c.geocode);
+
   bool get avisosLigados => _p.getBool(_avisos) ?? false;
   Future<void> definirAvisos(bool v) => _p.setBool(_avisos, v);
 
@@ -59,14 +101,17 @@ class Preferencias {
   bool get resumoNoite => _p.getBool(_resumoNoite) ?? false;
   Future<void> definirResumoNoite(bool v) => _p.setBool(_resumoNoite, v);
 
-  Cidade get cidadeDosAvisos {
-    final s = _p.getString(_cidadeAvisos);
-    if (s == null) return niteroi;
-    return Cidade.fromJson(jsonDecode(s) as Map<String, dynamic>);
+  /// Cidade fixa dos avisos; nulo = os avisos acompanham a cidade mostrada no app.
+  Cidade? get cidadeFixaDosAvisos {
+    final s = _p.getString(_cidadeAvisosFixa);
+    return s == null ? null : Cidade.fromJson(jsonDecode(s) as Map<String, dynamic>);
   }
 
-  Future<void> definirCidadeDosAvisos(Cidade c) =>
-      _p.setString(_cidadeAvisos, jsonEncode(c.toJson()));
+  Cidade get cidadeDosAvisos => cidadeFixaDosAvisos ?? cidadeAtual;
+
+  Future<void> fixarCidadeDosAvisos(Cidade? c) => c == null
+      ? _p.remove(_cidadeAvisosFixa)
+      : _p.setString(_cidadeAvisosFixa, jsonEncode(c.toJson()));
 
   /// Alertas que geram aviso: 0 = todos, 1 = laranja e vermelho, 2 = só vermelho.
   int get nivelMinimoAlerta => _p.getInt(_nivelAlerta) ?? 0;

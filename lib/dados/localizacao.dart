@@ -1,9 +1,18 @@
 import 'package:flutter/services.dart';
 
 /// Pede ao Android a posição aproximada do aparelho (código em MainActivity.kt).
-/// A posição só é usada para escolher o município e não é guardada.
+/// A posição só é usada para escolher o município e não é guardada (só o município é).
 class Localizacao {
   static const _canal = MethodChannel('tempo_oficial/localizacao');
+
+  /// A permissão já foi dada? (não mostra nenhum pedido)
+  static Future<bool> permitida() async {
+    try {
+      return await _canal.invokeMethod<bool>('temPermissao') ?? false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   static Future<(double, double)> obter() async {
     try {

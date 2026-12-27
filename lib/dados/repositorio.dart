@@ -127,6 +127,12 @@ class Repositorio extends ChangeNotifier {
 
   Future<void> trocarCidade(Cidade nova) async {
     _cidade = nova;
+    _limpar();
+    notifyListeners();
+    await atualizar();
+  }
+
+  void _limpar() {
     medicao = null;
     previsao = [];
     pluviometros = [];
@@ -144,9 +150,9 @@ class Repositorio extends ChangeNotifier {
     chuvaHoraria = [];
     horasSemana = [];
     horasPassadas = [];
+    faixas15 = [];
+    previsaoExtra = [];
     fontes.clear();
-    notifyListeners();
-    await atualizar();
   }
 
   Future<void> atualizar() async {
@@ -323,6 +329,7 @@ class Repositorio extends ChangeNotifier {
     await _completarComOpenMeteo(c);
     if (c != _cidade) {
       // A cidade mudou durante a consulta: descarta e consulta a cidade nova.
+      _limpar();
       carregando = false;
       atualizar();
       return;
@@ -357,6 +364,7 @@ class Repositorio extends ChangeNotifier {
     sirenes = [];
     await _completarComOpenMeteo(c);
     if (c != _cidade) {
+      _limpar();
       carregando = false;
       atualizar();
       return;

@@ -142,19 +142,21 @@ class _TelaAjustesState extends State<TelaAjustes> {
 
   Future<void> _escolherCidade() async {
     final salvas = _p.cidadesSalvas;
-    final atual = _p.cidadeDosAvisos;
-    final c = await showDialog<Cidade>(
+    final fixa = _p.cidadeFixaDosAvisos;
+    final antes = _p.cidadeDosAvisos;
+    // Registro de um campo: nulo dentro dele = acompanhar o app; resposta nula = cancelou.
+    final r = await showDialog<(Cidade?,)>(
       context: context,
       builder: (context) => SimpleDialog(
         title: const Text('Cidade dos avisos'),
         children: [
-          for (final s in salvas)
+          for (final s in [null, ...salvas])
             SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, s),
+              onPressed: () => Navigator.pop(context, (s,)),
               child: Row(children: [
-                Icon(s == atual ? Icons.check_circle : Icons.circle_outlined, size: 20),
+                Icon(s == fixa ? Icons.check_circle : Icons.circle_outlined, size: 20),
                 const SizedBox(width: 12),
-                Text(s.rotulo),
+                Expanded(child: Text(s == null ? 'A cidade mostrada no app' : 'Sempre ${s.rotulo}')),
               ]),
             ),
           const Padding(
@@ -164,10 +166,10 @@ class _TelaAjustesState extends State<TelaAjustes> {
         ],
       ),
     );
-    if (c == null) return;
-    await _p.definirCidadeDosAvisos(c);
+    if (r == null) return;
+    await _p.fixarCidadeDosAvisos(r.$1);
     if (mounted) setState(() {});
-    await Notificacoes.verificarAgora();
+    if (_p.cidadeDosAvisos != antes) await Notificacoes.cidadeDosAvisosMudou();
   }
 
   @override
@@ -217,7 +219,9 @@ class _TelaAjustesState extends State<TelaAjustes> {
                 enabled: ligado,
                 leading: const Icon(Icons.location_city),
                 title: const Text('Cidade dos avisos'),
-                subtitle: Text(_p.cidadeDosAvisos.rotulo),
+                subtitle: Text(_p.cidadeFixaDosAvisos == null
+                    ? 'A cidade mostrada no app: ${_p.cidadeDosAvisos.rotulo}'
+                    : 'Sempre ${_p.cidadeDosAvisos.rotulo}'),
                 onTap: ligado ? _escolherCidade : null,
               ),
               Padding(

@@ -29,6 +29,7 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "obter" -> obter(result)
+                    "temPermissao" -> result.success(temPermissao())
                     else -> result.notImplemented()
                 }
             }
@@ -94,25 +95,27 @@ class MainActivity : FlutterActivity() {
             return
         }
 
-        // Posição recente já conhecida pelo aparelho (até 30 minutos).
+        // Posição já conhecida pelo aparelho: até 5 minutos serve direto (quem viaja de carro
+        // muda de cidade em pouco tempo); até 30 minutos, só se não houver sinal agora.
         val recente = provedores
             .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
             .filter { System.currentTimeMillis() - it.time < 30 * 60 * 1000 }
             .maxByOrNull { it.time }
-        if (recente != null) {
+        if (recente != null && System.currentTimeMillis() - recente.time < 5 * 60 * 1000) {
             result.success(mapa(recente))
             return
         }
 
         var respondido = false
-        val responder: (Location?) -> Unit = { loc ->
+        val responder: (Location?) -> Unit = { nova ->
             if (!respondido) {
                 respondido = true
+                val loc = nova ?: recente
                 if (loc != null) result.success(mapa(loc))
                 else result.error("sem_sinal", "Não foi possível obter a localização", null)
             }
         }
-        // Tenta um provedor por vez (rede primeiro; GPS se a rede não responder em 10 s).
+        // Tenta um provedor por vez (rede primeiro; GPS se a rede não responder em 20 s).
         val fila = provedores.filter { it != LocationManager.PASSIVE_PROVIDER }
         if (fila.isEmpty()) {
             result.error("desligada", "A localização do aparelho está desligada", null)
@@ -156,7 +159,7 @@ class MainActivity : FlutterActivity() {
             principal.postDelayed({
                 if (!terminou) cancelar.cancel()
                 proximo()
-            }, 10_000)
+            }, 20_000)
         } else {
             val ouvinte = android.location.LocationListener { recebeu(it) }
             @Suppress("DEPRECATION")
@@ -164,7 +167,7 @@ class MainActivity : FlutterActivity() {
             principal.postDelayed({
                 if (!terminou) lm.removeUpdates(ouvinte)
                 proximo()
-            }, 10_000)
+            }, 20_000)
         }
     }
 

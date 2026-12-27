@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import '../dados/cidade.dart';
+import '../dados/cidade_automatica.dart';
 import '../dados/localizacao.dart';
 import '../dados/municipios.dart';
 import '../dados/preferencias.dart';
@@ -90,26 +91,29 @@ class _TelaCidadesState extends State<TelaCidades> {
   }
 
   Future<void> _escolher(Cidade c) async {
-    final ja = _salvas.indexWhere((s) => s.geocode == c.geocode);
-    if (ja < 0) {
-      _salvas = [..._salvas, c];
-      await widget.prefs.salvarCidades(_salvas);
-    }
-    final escolhida = ja >= 0 ? _salvas[ja] : c;
-    await widget.prefs.definirCidadeAtual(escolhida);
-    if (!mounted) return;
     Navigator.of(context).pop();
-    if (escolhida != widget.repo.cidade) widget.repo.trocarCidade(escolhida);
+    await mostrarCidade(widget.prefs, widget.repo, c);
+  }
+
+  /// Liga ou desliga a troca automática. Ao ligar, pede a permissão e já confere.
+  Future<void> _mudarAutomatica(bool ligar) async {
+    await widget.prefs.definirCidadeAutomatica(ligar);
+    if (!mounted) return;
+    setState(() {});
+    if (!ligar) return;
+    // Esquece a última cidade localizada: ligar vale como "me mostre onde estou".
+    await widget.prefs.definirUltimaLocalizada(null);
+    await _usarLocalizacao();
   }
 
   Future<void> _remover(Cidade c) async {
     if (_salvas.length <= 1) return;
     setState(() => _salvas = _salvas.where((s) => s != c).toList());
-    await widget.prefs.salvarCidades(_salvas);
+    // Troca antes de tirar da lista: assim os avisos também percebem a mudança.
     if (widget.repo.cidade == c) {
-      await widget.prefs.definirCidadeAtual(_salvas.first);
-      widget.repo.trocarCidade(_salvas.first);
+      await mostrarCidade(widget.prefs, widget.repo, _salvas.first);
     }
+    await widget.prefs.salvarCidades(_salvas);
   }
 
   Future<void> _usarLocalizacao() async {
@@ -119,6 +123,7 @@ class _TelaCidadesState extends State<TelaCidades> {
     try {
       final (lat, lon) = await Localizacao.obter();
       final c = m.maisProximo(lat, lon);
+      await widget.prefs.definirUltimaLocalizada(c);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Sua localização: ${c.rotulo}')));
@@ -220,6 +225,16 @@ class _TelaCidadesState extends State<TelaCidades> {
                     subtitle: const Text(
                         'A posição fica no celular. Às fontes, o app envia só o código da cidade.'),
                     onTap: _localizando ? null : _usarLocalizacao,
+                  ),
+                ),
+                Card(
+                  child: SwitchListTile(
+                    secondary: const Icon(Icons.travel_explore),
+                    title: const Text('Trocar de cidade sozinho'),
+                    subtitle: const Text(
+                        'Ao abrir o app em outra cidade, mostra o clima e os avisos de lá.'),
+                    value: widget.prefs.cidadeAutomatica ?? false,
+                    onChanged: _localizando ? null : _mudarAutomatica,
                   ),
                 ),
                 const SizedBox(height: 16),
